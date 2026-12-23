@@ -1,5 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
-import { scValToNative } from "@stellar/stellar-sdk";
+import {
+  Keypair,
+  Networks,
+  scValToNative,
+  Transaction,
+} from "@stellar/stellar-sdk";
 import { contract, liveRun } from "../lib/config";
 import { Ledger } from "./network";
 import { mkdir } from "node:fs/promises";
@@ -76,6 +81,69 @@ async function openRun(
     /stellar\.expert.*\/tx\/[a-f0-9]{64}$/,
   );
 }
+
+test("production headers allow the local prover and Freighter signing", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await ledger.intercept(page.context());
+  const pair = Keypair.random();
+  ledger.funded.add(pair.publicKey());
+  await page.exposeFunction("signForTest", (envelope: string) => {
+    const tx = new Transaction(envelope, Networks.TESTNET);
+    tx.sign(pair);
+    return tx.toXDR();
+  });
+  // Exercise the installed Freighter API through its extension message bridge.
+  await page.addInitScript((publicKey) => {
+    window.addEventListener("message", async ({ data }) => {
+      if (data?.source !== "FREIGHTER_EXTERNAL_MSG_REQUEST") return;
+      const bridge = window as typeof window & {
+        signForTest(tx: string): Promise<string>;
+      };
+      const signedTransaction =
+        data.type === "SUBMIT_TRANSACTION"
+          ? await bridge.signForTest(data.transactionXdr)
+          : undefined;
+      window.postMessage(
+        {
+          source: "FREIGHTER_EXTERNAL_MSG_RESPONSE",
+          messagedId: data.messageId,
+          publicKey,
+          isAllowed: true,
+          signerAddress: publicKey,
+          signedTransaction,
+        },
+        location.origin,
+      );
+    });
+  }, pair.publicKey());
+  const response = await page.goto("/pay");
+  const headers = response!.headers();
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["referrer-policy"]).toBe("no-referrer");
+  const policy = headers["content-security-policy"];
+  expect(policy.split("; ")).toEqual(
+    expect.arrayContaining([
+      "default-src 'self'",
+      "connect-src 'self' https://horizon-testnet.stellar.org https://soroban-testnet.stellar.org https://friendbot.stellar.org https://iris-api-sandbox.circle.com",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "frame-ancestors 'none'",
+    ]),
+  );
+  expect(policy).toContain("'wasm-unsafe-eval'");
+  expect(policy).not.toMatch(/'unsafe-eval'|report-uri/);
+  await page.getByRole("button", { name: "Freighter" }).click();
+  await expect(page.locator(".wallet button")).toHaveCount(1);
+  await page.getByText("Add myself").click();
+  await page.getByLabel("Name", { exact: true }).fill("Sam");
+  await page.getByLabel("Salary").fill("1");
+  await page.getByText("Prove and fund").click();
+  await expect(page.getByText("Open my payslip")).toBeVisible();
+  expect(ledger.employer).toBe(pair.publicKey());
+  expect(ledger.transactions.size).toBe(1);
+});
 
 test("XLM · employer to employee, privacy, lock, spent note, public claims and reclaim at both widths", async ({
   page,
