@@ -110,7 +110,10 @@ export default function PublicRun({ params }: { params: { id: string } }) {
               )}
             <hr />
             <h2>Claims</h2>
-            <p>Claim amounts and destination addresses are public.</p>
+            <p>
+              Claim amounts, destination addresses and signing wallets are
+              public.
+            </p>
             {run.claimed === 0n && <p>No claims yet.</p>}
             {events.map((event) => (
               <div className="note" key={String(event.nullifier)}>
@@ -136,7 +139,7 @@ export default function PublicRun({ params }: { params: { id: string } }) {
             <ul>
               <li>Names</li>
               <li>Number of people</li>
-              <li>Who made each claim</li>
+              <li>Which employee a claim belongs to</li>
               <li>Individual salaries</li>
             </ul>
             <p>

@@ -67,6 +67,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState("");
   const [amount, setAmount] = useState("10");
   const [open, setOpen] = useState(false);
+  const [interactive, setInteractive] = useState(false);
+  useEffect(() => setInteractive(true), []);
   const refresh = useCallback(() => {
     if (wallet)
       account(wallet.address)
@@ -126,10 +128,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   </button>
                 ) : (
                   <>
-                    <button disabled={!!busy} onClick={() => choose(false)}>
+                    <button
+                      disabled={!interactive || !!busy}
+                      onClick={() => choose(false)}
+                    >
                       Freighter
                     </button>
-                    <button disabled={!!busy} onClick={() => choose(true)}>
+                    <button
+                      disabled={!interactive || !!busy}
+                      onClick={() => choose(true)}
+                    >
                       Use a test wallet
                     </button>
                   </>

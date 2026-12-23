@@ -10,10 +10,15 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { account, builder, tokens, type Wallet } from "./wallet";
-import { submitAndConfirmSorobanTransaction } from "./stellar/transactions";
+import {
+  submitAndConfirmSorobanTransaction,
+  TransactionFailed,
+} from "./stellar/transactions";
 import type { Token } from "./payroll";
 
-export const contract = process.env.NEXT_PUBLIC_PAYROLL_CONTRACT || "";
+export const contract =
+  process.env.NEXT_PUBLIC_PAYROLL_CONTRACT ||
+  "CAWYAF4ZJTD6AKEBYGRV7NPLAWO6WPRSMROYNNCMGW66HH6QNY56TE7P";
 const server = new rpc.Server("https://soroban-testnet.stellar.org");
 export type Run = {
   employer: string;
@@ -127,7 +132,12 @@ export async function submit(
     onRejected?.();
     throw error;
   });
-  return submitAndConfirmSorobanTransaction(server, signed);
+  try {
+    return await submitAndConfirmSorobanTransaction(server, signed);
+  } catch (error) {
+    if (error instanceof TransactionFailed) onRejected?.();
+    throw error;
+  }
 }
 
 export async function recover(hash: string) {
