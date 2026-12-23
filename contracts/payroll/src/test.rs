@@ -10,6 +10,7 @@ use soroban_sdk::{
     crypto::bn254::{Bn254Fr, Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
     testutils::{Address as _, Events as _, Ledger as _},
     token::{StellarAssetClient, TokenClient},
+    xdr::ToXdr,
 };
 
 /// Accepts a proof whose `a` is all zeroes and answers `Ok(false)` otherwise.
@@ -123,11 +124,11 @@ impl Setup<'_> {
 #[test]
 fn fund_stores_run_takes_tokens_and_emits_event() {
     let s = Setup::new();
-    assert_eq!(s.client.next_run_id(), 0);
-    assert_eq!(s.fund(100), 0);
+    let run_id = s.client.run_id(&s.employer, &s.field(7));
+    assert_eq!(s.fund(100), run_id);
 
     let event = RunFundedEvent {
-        run_id: 0,
+        run_id,
         employer: s.employer.clone(),
         token: s.token.clone(),
         notes_root: s.field(7),
@@ -142,7 +143,7 @@ fn fund_stores_run_takes_tokens_and_emits_event() {
     assert_eq!(s.env.auths().first().expect("auth").0, s.employer);
 
     assert_eq!(
-        s.client.get_run(&0),
+        s.client.get_run(&run_id),
         Run {
             employer: s.employer.clone(),
             token: s.token.clone(),
@@ -158,11 +159,60 @@ fn fund_stores_run_takes_tokens_and_emits_event() {
     assert_eq!(s.balance(&s.client.address), 100);
     assert_eq!(s.balance(&s.employer), 900);
 
-    // The same root again is a second, independent run.
-    assert_eq!(s.fund(200), 1);
-    assert_eq!(s.client.next_run_id(), 2);
-    assert_eq!(s.client.get_run(&0).total, 100);
-    assert_eq!(s.client.get_run(&1).total, 200);
+    assert_eq!(
+        s.client.try_fund(
+            &s.employer,
+            &s.token,
+            &s.proof(true),
+            &s.field(7),
+            &100,
+            &EXPIRES,
+            &false
+        ),
+        Err(Ok(Error::RunExists))
+    );
+    assert_eq!(s.balance(&s.employer), 900);
+    assert_eq!(s.client.get_run(&run_id).total, 100);
+}
+
+#[test]
+fn run_ids_are_known_before_funding_in_either_order() {
+    let fund_both = |reverse: bool| {
+        let s = Setup::new();
+        let other = Address::generate(&s.env);
+        StellarAssetClient::new(&s.env, &s.token).mint(&other, &100);
+        let root = s.field(7);
+        let a = s.client.run_id(&s.employer, &root);
+        let b = s.client.run_id(&other, &root);
+        assert_ne!(a, b);
+        assert_ne!(a, s.client.run_id(&s.employer, &s.field(8)));
+        let xdr = (s.client.address.clone(), s.employer.clone(), root.clone()).to_xdr(&s.env);
+        assert_eq!(a.to_be_bytes(), s.env.crypto().sha256(&xdr).to_array()[..8]);
+
+        let mut funds = [(&s.employer, a), (&other, b)];
+        if reverse {
+            funds.reverse();
+        }
+        for (employer, expected) in funds {
+            assert_eq!(s.client.try_get_run(&expected), Err(Ok(Error::RunNotFound)));
+            let id = s.client.fund(
+                employer,
+                &s.token,
+                &s.proof(true),
+                &root,
+                &100,
+                &EXPIRES,
+                &false,
+            );
+            assert_eq!(id, expected);
+        }
+        for (employer, expected) in funds {
+            assert_eq!(s.client.run_id(employer, &root), expected);
+            assert_eq!(&s.client.get_run(&expected).employer, employer);
+        }
+        (a, b)
+    };
+    assert_eq!(fund_both(false), fund_both(true));
 }
 
 #[test]
@@ -179,7 +229,8 @@ fn fund_requires_employer_auth() {
         &false,
     );
     assert!(result.is_err());
-    assert_eq!(s.client.next_run_id(), 0);
+    let id = s.client.run_id(&s.employer, &s.field(7));
+    assert_eq!(s.client.try_get_run(&id), Err(Ok(Error::RunNotFound)));
     assert_eq!(s.balance(&s.employer), 1_000);
 }
 
@@ -216,7 +267,12 @@ fn fund_rejects_bad_arguments() {
         fund(s.proof(false), s.field(7), 100, EXPIRES),
         Err(Ok(Error::ProofVerificationFailed))
     );
-    assert_eq!(s.client.next_run_id(), 0);
+    assert_eq!(
+        s.client.try_run_id(&s.employer, &s.modulus()),
+        Err(Ok(Error::NonCanonicalInput))
+    );
+    let id = s.client.run_id(&s.employer, &s.field(7));
+    assert_eq!(s.client.try_get_run(&id), Err(Ok(Error::RunNotFound)));
     assert_eq!(s.balance(&s.employer), 1_000);
 }
 

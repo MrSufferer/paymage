@@ -157,6 +157,8 @@ pub enum Error {
     UnusedAllowance = 15,
     /// Withdrawing a whole number of stroops would strand shares in this run
     IncompleteReclaim = 16,
+    /// This run ID already belongs to a funded run
+    RunExists = 17,
 }
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -209,8 +211,6 @@ pub(crate) enum DataKey {
     TokenMessenger,
     /// Blend pool contract address
     BlendPool,
-    /// Id the next funded run will get
-    NextRunId,
     /// Run by id
     Run(u64),
     /// Spent nullifier of a run
@@ -296,9 +296,12 @@ impl Payroll {
         if total <= 0 {
             return Err(Error::InvalidAmount);
         }
-        Self::require_canonical(&env, &notes_root)?;
+        let run_id = Self::run_id(env.clone(), employer.clone(), notes_root.clone())?;
         if expires_at < env.ledger().timestamp().saturating_add(MIN_RUN_DURATION) {
             return Err(Error::ExpiryTooSoon);
+        }
+        if env.storage().persistent().has(&DataKey::Run(run_id)) {
+            return Err(Error::RunExists);
         }
         let public_inputs = Vec::from_array(
             &env,
@@ -308,10 +311,6 @@ impl Payroll {
             ],
         );
         Self::verify(&env, &DataKey::FundVerifier, &proof, &public_inputs)?;
-
-        let run_id = Self::next_run_id(env.clone());
-        let next = run_id.checked_add(1).expect("run id overflow");
-        env.storage().instance().set(&DataKey::NextRunId, &next);
 
         TokenClient::new(&env, &token).transfer(&employer, env.current_contract_address(), &total);
         let shares = if earn {
@@ -479,11 +478,15 @@ impl Payroll {
         U256::from_be_bytes(&env, &Bytes::from(digest)).rem_euclid(&Self::modulus(&env))
     }
 
-    pub fn next_run_id(env: Env) -> u64 {
-        env.storage()
-            .instance()
-            .get(&DataKey::NextRunId)
-            .unwrap_or(0)
+    /// Derive the storage key before funding so concurrent funds cannot
+    /// change the ledger footprint between simulation and execution.
+    pub fn run_id(env: Env, employer: Address, notes_root: U256) -> Result<u64, Error> {
+        Self::require_canonical(&env, &notes_root)?;
+        let payload = (env.current_contract_address(), employer, notes_root).to_xdr(&env);
+        let digest = env.crypto().sha256(&payload).to_array();
+        Ok(u64::from_be_bytes(
+            digest[..8].try_into().expect("eight bytes"),
+        ))
     }
 
     // ─── Internal helpers ───────────────────────────────────────────────────

@@ -38,11 +38,23 @@ struct World<'a> {
 }
 
 /// An employer with their own token and notes.
+#[derive(Clone)]
 struct Employer {
     address: Address,
     token: Address,
     secrets: Vec<Scalar>,
     notes: Vec<Note>,
+}
+
+impl Employer {
+    /// A separate run of the same payroll needs a fresh root.
+    fn fresh_run(&self) -> Self {
+        let mut next = self.clone();
+        for note in &mut next.notes {
+            note.salt += Scalar::from(1_000_u64);
+        }
+        next
+    }
 }
 
 impl World<'_> {
@@ -283,16 +295,16 @@ fn e2e_stellar_and_cctp_for_one_employee() {
     let payout = cctp(6, 42);
     env.set_auths(&[]);
 
-    for earn in [false, true] {
-        let run = world.fund_run(&employer, earn);
+    for (earn, employer) in [(false, &employer), (true, &employer.fresh_run())] {
+        let run = world.fund_run(employer, earn);
         println!("fund earn={earn}: {} instructions", world.instructions());
         let (recipient, stellar) = world.recipient();
-        let first = world.claim_proof(&employer, run, 0, &stellar);
+        let first = world.claim_proof(employer, run, 0, &stellar);
         assert_eq!(world.submit(run, &first, &stellar), Ok(()));
         world.report_claim(earn, "Stellar");
         assert_eq!(token.balance(&recipient), 100);
 
-        let second = world.claim_proof(&employer, run, 1, &payout);
+        let second = world.claim_proof(employer, run, 1, &payout);
         for swapped in [cctp(7, 42), cctp(6, 43), stellar] {
             assert_eq!(
                 world.submit(run, &second, &swapped),
@@ -358,7 +370,7 @@ fn e2e_pool_loss_never_spends_other_shares_or_idle_balance() {
     let a = world.fund_run(&first, true);
     world.pool.set_rate(&first.token, &SCALE);
     let b = world.fund_run(&second, true);
-    let idle = world.fund(&first);
+    let idle = world.fund(&first.fresh_run());
     assert_eq!(world.client.get_run(&a).shares, 50);
     assert_eq!(world.client.get_run(&b).shares, 100);
     let (recipient, payout) = world.recipient();
@@ -402,7 +414,7 @@ fn e2e_reclaim_after_fractional_share_loss() {
     world.pool.set_rate(&employer.token, &SCALE);
     let first = world.fund_run(&employer, true);
     world.pool.set_rate(&employer.token, &(SCALE / 2));
-    let second = world.fund_run(&employer, true);
+    let second = world.fund_run(&employer.fresh_run(), true);
     world.env.ledger().set_timestamp(EXPIRES);
     let before = token.balance(&employer.address);
 
@@ -432,7 +444,7 @@ fn e2e_rounding_retry_and_interest_after_full_claim() {
     world.env.set_auths(&[]);
     world.pool.set_rate(&employer.token, &(3 * SCALE / 2));
     let run = world.fund_run(&employer, true);
-    let other = world.fund_run(&employer, true);
+    let other = world.fund_run(&employer.fresh_run(), true);
     assert_eq!(world.client.get_run(&run).shares, 66);
     assert_eq!(world.shares(), 132);
     let (_, payout) = world.recipient();
@@ -522,8 +534,15 @@ fn e2e_rejected_claims_and_reclaim() {
     // A run funded with less than its notes would be overdrawn: no proof for it.
     assert_eq!(fund(total - 1), Err(Ok(Error::ProofVerificationFailed)));
     let first = world.fund(&employer);
-    let second = world.fund(&employer);
+    assert_eq!(fund(total), Err(Ok(Error::RunExists)));
+    let other = Employer {
+        address: Address::generate(&world.env),
+        ..employer.clone()
+    };
+    StellarAssetClient::new(&world.env, &other.token).mint(&other.address, &total);
+    let second = world.fund(&other);
     assert_ne!(first, second);
+    assert_eq!(world.client.get_run(&second).notes_root, root);
 
     let (alice, to_alice) = world.recipient();
     let (bob, to_bob) = world.recipient();
@@ -565,7 +584,7 @@ fn e2e_rejected_claims_and_reclaim() {
         world.submit(second, &claim, &to_alice),
         Err(Ok(Error::ProofVerificationFailed))
     );
-    let for_second = world.claim_proof(&employer, second, 0, &to_alice);
+    let for_second = world.claim_proof(&other, second, 0, &to_alice);
     assert_eq!(world.submit(second, &for_second, &to_alice), Ok(()));
 
     // Before the unlock time, then at it.
