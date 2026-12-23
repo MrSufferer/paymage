@@ -1,10 +1,12 @@
 //! State-logic tests. The verifier is a mock here; the real verifiers and
 //! proofs are exercised by `e2e-tests/payroll`.
 
-use crate::{Error, MIN_RUN_DURATION, Payout, Payroll, PayrollClient, Run, RunFundedEvent};
+use crate::{
+    CctpPayout, Error, MIN_RUN_DURATION, Payout, Payroll, PayrollClient, Run, RunFundedEvent,
+};
 use contract_types::{Groth16Error, Groth16Proof};
 use soroban_sdk::{
-    Address, Env, Event as _, U256, Vec, contract, contractimpl,
+    Address, BytesN, Env, Event as _, U256, Vec, contract, contractimpl,
     crypto::bn254::{Bn254Fr, Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
     testutils::{Address as _, Events as _, Ledger as _},
     token::{StellarAssetClient, TokenClient},
@@ -42,7 +44,15 @@ impl Setup<'_> {
         env.ledger().set_timestamp(NOW);
 
         let verifier = env.register(MockVerifier, ());
-        let contract = env.register(Payroll, (verifier.clone(), verifier));
+        let contract = env.register(
+            Payroll,
+            (
+                verifier.clone(),
+                verifier,
+                Address::generate(&env),
+                Address::generate(&env),
+            ),
+        );
         let client = PayrollClient::new(&env, &contract);
         let token = env
             .register_stellar_asset_contract_v2(Address::generate(&env))
@@ -89,6 +99,7 @@ impl Setup<'_> {
             &self.field(7),
             &total,
             &EXPIRES,
+            &false,
         )
     }
 
@@ -122,6 +133,7 @@ fn fund_stores_run_takes_tokens_and_emits_event() {
         notes_root: s.field(7),
         total: 100,
         expires_at: EXPIRES,
+        earn: false,
     };
     assert_eq!(
         s.env.events().all().filter_by_contract(&s.client.address),
@@ -138,6 +150,9 @@ fn fund_stores_run_takes_tokens_and_emits_event() {
             total: 100,
             claimed: 0,
             expires_at: EXPIRES,
+            earn: false,
+            shares: 0,
+            reclaimed: false,
         }
     );
     assert_eq!(s.balance(&s.client.address), 100);
@@ -161,6 +176,7 @@ fn fund_requires_employer_auth() {
         &s.field(7),
         &100,
         &EXPIRES,
+        &false,
     );
     assert!(result.is_err());
     assert_eq!(s.client.next_run_id(), 0);
@@ -171,8 +187,15 @@ fn fund_requires_employer_auth() {
 fn fund_rejects_bad_arguments() {
     let s = Setup::new();
     let fund = |proof: Groth16Proof, root: U256, total: i128, expires_at: u64| {
-        s.client
-            .try_fund(&s.employer, &s.token, &proof, &root, &total, &expires_at)
+        s.client.try_fund(
+            &s.employer,
+            &s.token,
+            &proof,
+            &root,
+            &total,
+            &expires_at,
+            &false,
+        )
     };
 
     for total in [0, -1, i128::MIN] {
@@ -261,6 +284,26 @@ fn claim_rejects_bad_arguments() {
 }
 
 #[test]
+fn cctp_rejects_dust_and_zero_recipient() {
+    let s = Setup::new();
+    let run = s.fund(100);
+    let nullifier = s.field(1);
+    let claim = |amount, byte| {
+        let payout = Payout::Cctp(CctpPayout {
+            domain: 6,
+            recipient: BytesN::from_array(&s.env, &[byte; 32]),
+        });
+        s.client
+            .try_claim(&run, &s.proof(true), &nullifier, &amount, &0, &payout)
+    };
+    assert_eq!(claim(11, 1), Err(Ok(Error::AmountNotBurnable)));
+    assert_eq!(claim(10, 0), Err(Ok(Error::ZeroRecipient)));
+    assert!(!s.client.is_spent(&run, &nullifier));
+    assert_eq!(s.client.get_run(&run).claimed, 0);
+    assert_eq!(s.balance(&s.client.address), 100);
+}
+
+#[test]
 fn reclaim_returns_the_rest_once_after_expiry() {
     let s = Setup::new();
     let run = s.fund(100);
@@ -273,6 +316,8 @@ fn reclaim_returns_the_rest_once_after_expiry() {
     s.env.ledger().set_timestamp(EXPIRES);
     s.env.set_auths(&[]);
     s.client.reclaim(&run);
+    assert!(s.client.get_run(&run).reclaimed);
+    assert_eq!(s.client.get_run(&run).claimed, 60);
     assert_eq!(s.balance(&s.employer), 940);
     assert_eq!(s.balance(&s.client.address), 0);
     assert_eq!(s.client.try_reclaim(&run), Err(Ok(Error::NothingToReclaim)));
@@ -292,7 +337,15 @@ fn payout_hash_depends_on_contract_run_and_recipient() {
     assert!(hash < s.modulus());
 
     let verifier = s.env.register(MockVerifier, ());
-    let other = s.env.register(Payroll, (verifier.clone(), verifier));
+    let other = s.env.register(
+        Payroll,
+        (
+            verifier.clone(),
+            verifier,
+            Address::generate(&s.env),
+            Address::generate(&s.env),
+        ),
+    );
     assert_ne!(
         hash,
         PayrollClient::new(&s.env, &other).payout_hash(&0, &alice)

@@ -47,7 +47,15 @@ impl World<'_> {
 
         let fund_verifier = env.register(payroll_fund_verifier::CircomGroth16Verifier, ());
         let claim_verifier = env.register(payroll_claim_verifier::CircomGroth16Verifier, ());
-        let contract = env.register(Payroll, (fund_verifier, claim_verifier));
+        let contract = env.register(
+            Payroll,
+            (
+                fund_verifier,
+                claim_verifier,
+                Address::generate(&env),
+                Address::generate(&env),
+            ),
+        );
         let client = PayrollClient::new(&env, &contract);
 
         World {
@@ -128,6 +136,7 @@ impl World<'_> {
             &root,
             &total,
             &EXPIRES,
+            &false,
         )
     }
 
@@ -253,6 +262,7 @@ fn e2e_rejected_claims_and_reclaim() {
             &root,
             &total,
             &EXPIRES,
+            &false,
         )
     };
 
