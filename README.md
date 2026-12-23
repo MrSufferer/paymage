@@ -2,7 +2,7 @@
 
 PayMage lets teams pay employees and contractors in XLM or Circle USDC on Stellar Testnet. The employer funds one total. Each employee gets a private payslip and chooses where to claim each payment.
 
-[Try the demo](https://paymage.vercel.app) · [Live transactions](#live-transactions) · [Submission](docs/dorahack-submission.md) · [Recording script](docs/demo-video-script.md) · Video `VIDEO_URL`
+[Try the demo](https://paymage-stellar.vercel.app) · [Live transactions](#live-transactions) · [Submission](docs/dorahack-submission.md) · [Recording script](docs/demo-video-script.md) · Video `VIDEO_URL`
 
 ## What can someone learn from the ledger?
 
