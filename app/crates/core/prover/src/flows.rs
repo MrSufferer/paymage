@@ -10,7 +10,7 @@ use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use types::{
     AspMembershipProof, AspNonMembershipProof, EncryptionPublicKey, ExtAmount, ExtData, Field,
-    NoteAmount, NotePrivateKey, NotePublicKey, U256,
+    NoteAmount, NotePrivateKey, NotePublicKey,
 };
 
 use crate::{crypto, encryption, serialization::field_bytes_to_hex, types::CircuitInputs};

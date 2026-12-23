@@ -17,8 +17,6 @@ circuits = { workspace = true, features = ["std"] }
 pool = { workspace = true }
 payroll-e2e = { path = "payroll" }
 soroban-utils = { workspace = true }
-# Witness (native)
-witness = { workspace = true }
 # Shared deps
 tx-planner = { workspace = true }
 types = { workspace = true }

@@ -1894,7 +1894,6 @@ dependencies = [
  "soroban-utils",
  "tx-planner",
  "types",
- "witness",
  "zkhash",
 ]
 
