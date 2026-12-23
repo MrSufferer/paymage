@@ -20,6 +20,17 @@ async function capture(page: Page, name: string) {
       await new Promise((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(resolve)),
       );
+      // A fractional reveal translation can make a 44px link measure 43.99998px.
+      const animations = document
+        .getAnimations()
+        .filter(
+          (animation) =>
+            animation.playState === "running" &&
+            Number.isFinite(animation.effect?.getComputedTiming().endTime),
+        );
+      await Promise.allSettled(
+        animations.map((animation) => animation.finished),
+      );
     });
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
