@@ -91,6 +91,7 @@ export class Ledger {
   windows: number[] = [];
   throttle = false;
   fundingPage?: Promise<void>;
+  confirmation?: Promise<void>;
   spent = new Set<bigint>();
   lost = false;
   failFunding = false;
@@ -254,6 +255,7 @@ export class Ledger {
         return respond({ events, cursor: eventCursor(end - 1, 0xffffffff) });
       }
       if (method === "getTransaction") {
+        await this.confirmation;
         if (this.lost) expect(this.reads).toBeGreaterThan(0);
         return respond({
           latestLedger,
