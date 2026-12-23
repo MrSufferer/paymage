@@ -168,6 +168,7 @@ export async function submit(
 }
 
 export type Claim = {
+  ledger: number;
   amount: bigint;
   destination: string;
   domain?: number;
@@ -212,6 +213,7 @@ function decodeClaim(event: rpc.Api.EventResponse): Claim {
           .join("")
           .slice(value.domain === 6 ? 24 : 0);
   return {
+    ledger: event.ledger,
     amount,
     destination,
     domain: kind === "Cctp" ? value.domain : undefined,

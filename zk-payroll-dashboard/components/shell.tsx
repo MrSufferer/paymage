@@ -8,6 +8,7 @@ import {
   useCallback,
   useSyncExternalStore,
 } from "react";
+import { Mark } from "./mark";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Orbit, Copy, Check, WalletCards, ChevronDown } from "lucide-react";
@@ -38,7 +39,7 @@ export const message = (error: unknown) =>
 export const date = (seconds: bigint) =>
   new Date(Number(seconds) * 1000).toLocaleString(undefined, {
     dateStyle: "medium",
-    timeStyle: "short",
+    timeStyle: "medium",
   });
 
 export function useClock() {
@@ -104,6 +105,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [balance, setBalance] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [swapped, setSwapped] = useState(false);
   const [amount, setAmount] = useState("10");
   const [open, setOpen] = useState(false);
   const interactive = useHydrated();
@@ -117,6 +119,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }, [wallet]);
   useEffect(refresh, [refresh]);
   async function act(label: string, fn: () => Promise<void>) {
+    setSwapped(false);
     setBusy(label);
     setError("");
     try {
@@ -152,16 +155,29 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </button>
         </form>
       </dialog>
+      <a
+        href="#main"
+        className="skip"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("main")?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <header>
         <div className="wrap bar">
           <Link href="/" className="brand">
             <Orbit />
             PayMage
           </Link>
-          <span className="network">Testnet</span>
-          {path !== "/" && (
-            <>
-              <nav>
+          <span className="network">
+            <Mark name="XLM" />
+            Testnet
+          </span>
+          <nav>
+            {path !== "/" && (
+              <>
                 <Link
                   aria-current={path === "/pay" ? "page" : undefined}
                   href="/pay"
@@ -174,88 +190,102 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 >
                   Get paid
                 </Link>
-              </nav>
-              <div className="wallet">
-                {wallet ? (
-                  <button aria-expanded={open} onClick={() => setOpen(!open)}>
-                    <WalletCards />
-                    {wallet.address.slice(0, 5)}…{wallet.address.slice(-4)}
-                    <ChevronDown />
+              </>
+            )}
+            <Link
+              aria-current={path === "/guide" ? "page" : undefined}
+              href="/guide"
+            >
+              Guide
+            </Link>
+          </nav>
+          {(path !== "/" || wallet) && (
+            <div className="wallet">
+              {wallet ? (
+                <button aria-expanded={open} onClick={() => setOpen(!open)}>
+                  <WalletCards />
+                  {wallet.address.slice(0, 5)}…{wallet.address.slice(-4)}
+                  <ChevronDown />
+                </button>
+              ) : (
+                <>
+                  <button
+                    disabled={!interactive || !!busy}
+                    onClick={() => choose(false)}
+                  >
+                    Freighter
                   </button>
-                ) : (
-                  <>
-                    <button
-                      disabled={!interactive || !!busy}
-                      onClick={() => choose(false)}
-                    >
-                      Freighter
-                    </button>
-                    <button
-                      disabled={!interactive || !!busy}
-                      onClick={() => choose(true)}
-                    >
-                      Use a test wallet
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
+                  <button
+                    disabled={!interactive || !!busy}
+                    onClick={() => choose(true)}
+                  >
+                    Use a test wallet
+                  </button>
+                </>
+              )}
+            </div>
           )}
         </div>
       </header>
-      <main className="wrap">
-        {path !== "/" && (
-          <>
-            {wallet && open && (
-              <section className="panel balance">
-                <div>
-                  <h2>{wallet.test ? "Test wallet" : "Freighter"}</h2>
-                  <p>{balance}</p>
-                  <code>{wallet.address}</code>
-                </div>
-                <div className="actions">
-                  <CopyButton label="Copy address" value={wallet.address} />
-                  <button
-                    onClick={() => {
-                      setWallet(undefined);
-                      setOpen(false);
-                      setBalance("");
-                    }}
-                  >
-                    Disconnect
-                  </button>
-                </div>
-                {wallet.test && (
-                  <div className="actions">
-                    <label>
-                      Test USDC
-                      <input
-                        value={amount}
-                        inputMode="decimal"
-                        onChange={(e) => setAmount(e.target.value)}
-                      />
-                    </label>
-                    <button
-                      disabled={!!busy}
-                      onClick={() =>
-                        act("Getting USDC…", async () => {
-                          await buyUsdc(wallet, parseAmount(amount, "USDC"));
-                          refresh();
-                        })
-                      }
-                    >
-                      Swap XLM for USDC
-                    </button>
-                  </div>
-                )}
-              </section>
+      <main className="wrap" id="main" tabIndex={-1}>
+        {wallet && open && (
+          <section className="panel balance">
+            <div>
+              <h2>{wallet.test ? "Test wallet" : "Freighter"}</h2>
+              <p>{balance}</p>
+              <code>{wallet.address}</code>
+            </div>
+            <div className="actions">
+              <CopyButton label="Copy address" value={wallet.address} />
+              <button
+                onClick={() => {
+                  setWallet(undefined);
+                  setOpen(false);
+                  setBalance("");
+                }}
+              >
+                Disconnect
+              </button>
+            </div>
+            {wallet.test && (
+              <div className="actions">
+                <label>
+                  Test USDC
+                  <input
+                    value={amount}
+                    inputMode="decimal"
+                    onChange={(e) => setAmount(e.target.value)}
+                  />
+                </label>
+                <button
+                  disabled={!!busy}
+                  onClick={() =>
+                    act("Getting USDC…", async () => {
+                      await buyUsdc(wallet, parseAmount(amount, "USDC"));
+                      refresh();
+                      setSwapped(true);
+                    })
+                  }
+                >
+                  <Mark name="USDC" /> Swap XLM for USDC
+                </button>
+              </div>
             )}
-            {busy && <p role="status">{busy}</p>}
-            {error && <p role="alert">{error}</p>}
-          </>
+          </section>
         )}
+        {open && swapped && (
+          <p role="status">
+            Swap confirmed. Select Circle USDC under Token on Pay a team.
+          </p>
+        )}
+        {busy && <p role="status">{busy}</p>}
+        {error && <p role="alert">{error} Check your wallet and try again.</p>}
         {children}
       </main>
+      <footer className="wrap">
+        Stellar Testnet only. Contracts are unaudited and use development
+        proving keys. Test wallets and payslip links are stored in this browser.
+      </footer>
     </Context.Provider>
   );
 }
