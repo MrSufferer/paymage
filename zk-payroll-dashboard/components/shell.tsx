@@ -54,13 +54,16 @@ export function useClock() {
 export function CopyButton({
   value,
   label = "Copy",
+  primary = false,
 }: {
   value: string | (() => string | null);
   label?: string;
+  primary?: boolean;
 }) {
   const [status, set] = useState("");
   return (
     <button
+      className={primary ? "primary" : undefined}
       type="button"
       onClick={async () => {
         try {
