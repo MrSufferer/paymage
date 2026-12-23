@@ -158,10 +158,65 @@ export type Claim = {
   hash: string;
   nullifier: bigint;
 };
-export async function runHistory(id: bigint) {
+export type RunHistory = { fundingHash?: string; claims: Claim[] };
+
+async function retryThrottled<T>(request: () => Promise<T>) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request();
+    } catch (error) {
+      const { response, code } = (error ?? {}) as {
+        response?: { status: number };
+        code?: number;
+      };
+      if (attempt >= 2 || (response?.status !== 429 && code !== 429))
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+    }
+  }
+}
+
+// A completed scan returns the maximum event cursor for its last ledger.
+// The high 32 bits of the transaction ID hold the ledger sequence.
+function scannedThrough(cursor: string, ledger: number) {
+  const match = /^(\d+)-4294967295$/.exec(cursor);
+  return match && BigInt(match[1]) >> 32n >= BigInt(ledger);
+}
+
+function decodeClaim(event: rpc.Api.EventResponse): Claim {
+  const { payout, amount, nullifier } = scValToNative(event.value);
+  const [kind, value] = payout;
+  const destination =
+    kind === "Stellar"
+      ? value
+      : "0x" +
+        Array.from(value.recipient as Uint8Array, (b) =>
+          b.toString(16).padStart(2, "0"),
+        )
+          .join("")
+          .slice(value.domain === 6 ? 24 : 0);
+  return {
+    amount,
+    destination,
+    domain: kind === "Cctp" ? value.domain : undefined,
+    hash: event.txHash,
+    nullifier,
+  };
+}
+
+export async function runHistory(
+  id: bigint,
+  onPage?: (history: RunHistory) => void,
+) {
   let fundingHash: string | undefined;
-  const health = await server.getHealth();
-  const result: Claim[] = [];
+  const health = await retryThrottled(() => server.getHealth());
+  const claims = new Map<string, Claim>();
+  function snapshot(): RunHistory {
+    return {
+      fundingHash,
+      claims: [...claims.keys()].sort().map((key) => claims.get(key)!),
+    };
+  }
   const filters: rpc.Api.EventFilter[] = [
     {
       type: "contract",
@@ -179,49 +234,64 @@ export async function runHistory(id: bigint) {
       ],
     },
   ];
-  let cursor = "";
-  do {
-    const response: rpc.Api.GetEventsResponse = await server.getEvents(
-      cursor
-        ? { filters, cursor, limit: 100 }
-        : {
-            filters,
-            startLedger: Math.min(health.latestLedger, health.oldestLedger + 1),
-            limit: 100,
-          },
-    );
-    for (const event of response.events) {
-      if (
-        !event.inSuccessfulContractCall ||
-        scValToNative(event.topic[1]) !== id
-      )
-        continue;
-      const name = scValToNative(event.topic[0]);
-      if (name === "run_funded_event") {
-        fundingHash = event.txHash;
-        continue;
+  async function scan(startLedger: number, endLedger: number) {
+    let cursor = "";
+    for (;;) {
+      const page = await retryThrottled(() =>
+        server.getEvents(
+          cursor
+            ? { filters, cursor, limit: 100 }
+            : { filters, startLedger, endLedger, limit: 100 },
+        ),
+      );
+      for (const event of page.events) {
+        // Cursor requests cannot include endLedger and may overlap a newer window.
+        if (event.ledger >= endLedger) break;
+        if (
+          event.inSuccessfulContractCall === false ||
+          scValToNative(event.topic[1]) !== id
+        )
+          continue;
+        const name = scValToNative(event.topic[0]);
+        if (name === "run_funded_event") fundingHash = event.txHash;
+        if (name === "note_claimed_event")
+          claims.set(event.id, decodeClaim(event));
       }
-      if (name !== "note_claimed_event") continue;
-      const { payout, amount, nullifier } = scValToNative(event.value);
-      const [kind, value] = payout;
-      const destination =
-        kind === "Stellar"
-          ? value
-          : "0x" +
-            Array.from(value.recipient as Uint8Array, (b) =>
-              b.toString(16).padStart(2, "0"),
-            )
-              .join("")
-              .slice(value.domain === 6 ? 24 : 0);
-      result.push({
-        amount,
-        destination,
-        domain: kind === "Cctp" ? value.domain : undefined,
-        hash: event.txHash,
-        nullifier,
-      });
+      if (page.events.length) onPage?.(snapshot());
+      if (
+        !page.cursor ||
+        scannedThrough(page.cursor, endLedger - 1) ||
+        page.events.some((event) => event.ledger >= endLedger)
+      )
+        return;
+      if (cursor === page.cursor)
+        throw Error("Event history stalled. Refresh the run.");
+      cursor = page.cursor;
     }
-    cursor = response.events.length === 100 ? response.cursor : "";
-  } while (cursor);
-  return { fundingHash, claims: result };
+  }
+
+  async function scanOldest(end: number) {
+    try {
+      await scan(health.oldestLedger, end);
+    } catch (error) {
+      // The retention boundary can advance while we read the newer windows.
+      const current = await retryThrottled(() => server.getHealth());
+      if (current.oldestLedger <= health.oldestLedger) throw error;
+      if (current.oldestLedger < end) await scan(current.oldestLedger, end);
+    }
+  }
+
+  let end = health.latestLedger + 1;
+  while (!fundingHash && end > health.oldestLedger) {
+    const batch = [];
+    while (batch.length < 4 && end > health.oldestLedger) {
+      const start = Math.max(health.oldestLedger, end - 10_000);
+      batch.push(
+        start === health.oldestLedger ? scanOldest(end) : scan(start, end),
+      );
+      end = start;
+    }
+    await Promise.all(batch);
+  }
+  return snapshot();
 }

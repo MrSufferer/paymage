@@ -48,7 +48,11 @@ async function sign(page: Page, label: string) {
     .click();
 }
 
-async function openRun(page: Page, ledger: Ledger) {
+async function openRun(
+  page: Page,
+  ledger: Ledger,
+  releaseFunding?: () => void,
+) {
   await page.locator('a[href="/run/' + ledger.id + '"]').click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveAttribute(
     "title",
@@ -59,11 +63,15 @@ async function openRun(page: Page, ledger: Ledger) {
     "href",
     "https://stellar.expert/explorer/testnet/contract/" + contract,
   );
-  await expect(page.getByText("Funding transaction")).toHaveAttribute(
+  await expect(page.getByText("Claim transaction").first()).toHaveAttribute(
     "href",
     /stellar\.expert.*\/tx\/[a-f0-9]{64}$/,
   );
-  await expect(page.getByText("Claim transaction").first()).toHaveAttribute(
+  if (releaseFunding) {
+    await expect(page.getByText("Funding transaction")).toHaveCount(0);
+    releaseFunding();
+  }
+  await expect(page.getByText("Funding transaction")).toHaveAttribute(
     "href",
     /stellar\.expert.*\/tx\/[a-f0-9]{64}$/,
   );
@@ -135,7 +143,16 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
   await expect(page.getByText("Claimed", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByText("Claimed", { exact: true })).toBeVisible();
-  await openRun(page, ledger);
+  ledger.throttle = true;
+  let releaseFunding!: () => void;
+  ledger.fundingPage = new Promise((resolve) => {
+    releaseFunding = resolve;
+  });
+  await openRun(page, ledger, releaseFunding);
+  expect(ledger.throttle).toBe(false);
+  expect([...new Set(ledger.windows)].sort((a, b) => b - a)).toEqual(
+    Array.from({ length: 8 }, (_, i) => 160_961 - 10_000 * i),
+  );
   expect(ledger.signers).toEqual([fresh]);
   await expect(page.getByText(fresh)).toHaveAttribute(
     "href",
@@ -148,6 +165,17 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
   await expect(page.getByText("10.0001 XLM", { exact: true })).toBeVisible();
   await expect(page.getByText("Alex")).toHaveCount(0);
   await capture(page, "run");
+  const retained = ledger.events;
+  ledger.events = [];
+  await page.getByText("Refresh run").click();
+  await expect(page.getByText(/Some claims are outside/)).toBeVisible();
+  await expect(
+    page.getByText("View the contract on Stellar Expert"),
+  ).toHaveAttribute(
+    "href",
+    "https://stellar.expert/explorer/testnet/contract/" + contract,
+  );
+  ledger.events = retained;
   ledger.expired = true;
   const late = await page.context().newPage();
   await late.goto(url.href);
@@ -159,6 +187,9 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
   await sign(page, "Reclaim for employer");
   await expect(page.getByText("Reclaimed", { exact: true })).toBeVisible();
   await page.goto("/");
+  const icon = await page.request.get("/favicon.ico", { maxRedirects: 0 });
+  expect(icon.status()).toBe(200);
+  expect(icon.headers()["content-type"]).toBe("image/x-icon");
   await expect(page.getByText("View a live run")).toHaveAttribute(
     "href",
     "/run/" + liveRun,
@@ -304,6 +335,7 @@ test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback
     "https://sepolia.basescan.org/tx/0xfeed",
   );
   await openRun(page, ledger);
+  await expect(page.getByText("Claim transaction")).toHaveCount(2);
   await expect(
     page.getByText("Base Sepolia · 0x" + "ab".repeat(20)),
   ).toHaveAttribute(

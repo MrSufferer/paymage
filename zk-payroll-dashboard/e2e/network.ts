@@ -14,6 +14,17 @@ import { u64, u256, i128 } from "../lib/chain";
 const base64 = (val: xdr.ScVal) => val.toXDR("base64");
 const issuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 const bool = xdr.ScVal.scvBool;
+const latestLedger = 170_960;
+const oldestLedger = latestLedger - 120_960 + 1;
+function eventCursor(ledger: number, event: number) {
+  const transaction =
+    (BigInt(ledger) << 32n) + (event === 0xffffffff ? 0xffffffffn : 1n);
+  return (
+    String(transaction).padStart(19, "0") +
+    "-" +
+    String(event).padStart(10, "0")
+  );
+}
 
 function fields(values: Record<string, xdr.ScVal>) {
   return xdr.ScVal.scvMap(
@@ -70,7 +81,10 @@ export class Ledger {
   reads = 0;
   run: Record<string, xdr.ScVal> = {};
   transactions = new Map<string, ReturnType<typeof confirmed>>();
-  events: object[] = [];
+  events: { ledger: number; id: string; [field: string]: unknown }[] = [];
+  windows: number[] = [];
+  throttle = false;
+  fundingPage?: Promise<void>;
   spent = new Set<bigint>();
   lost = false;
   swaps = 0;
@@ -172,7 +186,7 @@ export class Ledger {
       const respond = (result: unknown) =>
         reply({ id, jsonrpc: "2.0", result });
       if (method === "getHealth")
-        return respond({ oldestLedger: 1, latestLedger: 500 });
+        return respond({ oldestLedger, latestLedger });
       if (method === "getEvents") {
         expect(params.filters[0].topics).toEqual([
           [
@@ -185,7 +199,48 @@ export class Ledger {
             base64(u64(this.id)),
           ],
         ]);
-        return respond({ events: this.events });
+        const cursor = params.pagination.cursor;
+        const start = cursor
+          ? Number(BigInt(cursor.split("-")[0]) >> 32n)
+          : params.startLedger;
+        const end = Math.min(
+          params.endLedger ?? latestLedger + 1,
+          start + 10_000,
+          latestLedger + 1,
+        );
+        if (cursor) {
+          expect(params.startLedger).toBeUndefined();
+          expect(params.endLedger).toBeUndefined();
+        } else {
+          this.windows.push(start);
+        }
+        const events = this.events.filter(
+          (event) =>
+            event.ledger >= start &&
+            event.ledger < end &&
+            (!cursor || event.id > cursor),
+        );
+        if (events.length && this.throttle) {
+          this.throttle = false;
+          return route.fulfill({
+            status: 429,
+            json: {},
+            headers: { "access-control-allow-origin": "*" },
+          });
+        }
+        // Truncate a scan before the funding ledger, even with no matches.
+        if (events.length && events[0].ledger === latestLedger - 41_500) {
+          if (!cursor)
+            return respond({
+              events: [],
+              cursor: eventCursor(events[0].ledger - 1, 0xffffffff),
+            });
+          await this.fundingPage;
+        }
+        // A response byte limit can also end a page below pagination.limit.
+        if (events.length > 1)
+          return respond({ events: events.slice(0, 1), cursor: events[0].id });
+        return respond({ events, cursor: eventCursor(end - 1, 0xffffffff) });
       }
       if (method === "getTransaction") {
         expect(this.lost).toBe(false);
@@ -289,12 +344,13 @@ export class Ledger {
           scValToNative(this.run.claimed) + scValToNative(amount),
         );
         this.events.push({
+          ledger: latestLedger,
+          id: eventCursor(latestLedger, this.events.length),
           contractId: scValToNative(current),
           topic: [
             base64(xdr.ScVal.scvSymbol("note_claimed_event")),
             base64(run),
           ],
-          inSuccessfulContractCall: true,
           value: base64(fields({ amount, nullifier, payout })),
           type: "contract",
           txHash: hash,
@@ -329,6 +385,8 @@ export class Ledger {
     };
 
     this.events.push({
+      ledger: latestLedger - 41_500,
+      id: eventCursor(latestLedger - 41_500, 0),
       contractId: contract,
       topic: [
         base64(xdr.ScVal.scvSymbol("run_funded_event")),

@@ -8,7 +8,7 @@ import {
   getRun,
   submit,
   u64,
-  type Claim,
+  type RunHistory,
   type Run,
 } from "@/lib/chain";
 import { contract } from "@/lib/config";
@@ -27,8 +27,9 @@ function RunDetails({ runNumber }: { runNumber: string }) {
   const { wallet, refresh } = useWallet();
   const time = useClock();
   const [run, setRun] = useState<Run>();
-  const [events, setEvents] = useState<Claim[]>([]);
-  const [fundingHash, setFundingHash] = useState<string>();
+  const [{ claims: events, fundingHash }, setHistory] = useState<RunHistory>({
+    claims: [],
+  });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("Reading testnet…");
   const [revision, setRevision] = useState(0);
@@ -43,12 +44,12 @@ function RunDetails({ runNumber }: { runNumber: string }) {
       const id = runId.safeParse(runNumber);
       if (!id.success) throw Error("Invalid run number.");
       const result = await getRun(id.data);
-      if (active) setRun(result);
-      const history = await runHistory(id.data);
-      if (active) {
-        setEvents(history.claims);
-        setFundingHash(history.fundingHash);
-      }
+      if (!active) return;
+      setRun(result);
+      const update = (history: RunHistory) => {
+        if (active) setHistory(history);
+      };
+      update(await runHistory(id.data, update));
     }
     load()
       .catch((e) => {
@@ -170,7 +171,11 @@ function RunDetails({ runNumber }: { runNumber: string }) {
                 run.claimed && (
                 <p>
                   Some claims are outside the available event history. The
-                  claimed total comes from the contract.
+                  claimed total comes from the contract.{" "}
+                  <Explorer value={contract}>
+                    View the contract on Stellar Expert
+                  </Explorer>
+                  .
                 </p>
               )}
           </section>
