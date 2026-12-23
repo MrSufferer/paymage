@@ -1,0 +1,91 @@
+"use client";
+import { useEffect, useState } from "react";
+import { attestation, provider, receive, type Attestation } from "@/lib/cctp";
+import { message } from "./shell";
+
+export function Burn({ hash }: { hash: string }) {
+  const [data, setData] = useState<Attestation>();
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [tx, setTx] = useState("");
+  useEffect(() => {
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const result = await attestation(hash, abort.signal);
+        if (abort.signal.aborted) return;
+        if (result) setData(result);
+        else timer = setTimeout(poll, 5000);
+      } catch (e) {
+        if (!abort.signal.aborted) setError(message(e));
+      }
+    }
+    poll();
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [hash, attempt]);
+
+  async function mint() {
+    setBusy(true);
+    setError("");
+    try {
+      setTx(await receive(data!));
+    } catch {
+      setError(
+        "Could not submit. Check your Base Sepolia wallet and gas balance.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="burn">
+      <b>USDC burn on Stellar</b>
+      <code>{hash}</code>
+      {!data && !error && (
+        <p role="status">Waiting for Circle’s attestation…</p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {error && !data && (
+        <button
+          onClick={() => {
+            setError("");
+            setAttempt(attempt + 1);
+          }}
+        >
+          Retry attestation
+        </button>
+      )}
+      {data && (
+        <>
+          {tx ? (
+            <p role="status">
+              Submitted to Base Sepolia <code>{tx}</code>
+            </p>
+          ) : provider() ? (
+            <button disabled={busy} onClick={mint}>
+              Receive on Base Sepolia
+            </button>
+          ) : (
+            <p>Use these values with receiveMessage on Base Sepolia.</p>
+          )}
+          <details open={!provider()}>
+            <summary>Message and attestation</summary>
+            <label>
+              Message
+              <textarea readOnly value={data.message} />
+            </label>
+            <label>
+              Attestation
+              <textarea readOnly value={data.attestation} />
+            </label>
+          </details>
+        </>
+      )}
+    </div>
+  );
+}

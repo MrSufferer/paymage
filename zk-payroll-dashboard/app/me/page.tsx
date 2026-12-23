@@ -1,0 +1,391 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Download, Upload, KeyRound } from "lucide-react";
+import {
+  CopyButton,
+  date,
+  message,
+  useClock,
+  useWallet,
+} from "@/components/shell";
+import { Burn } from "@/components/burn";
+import {
+  claims,
+  contract,
+  getRun,
+  i128,
+  payout,
+  proofVal,
+  read,
+  submit,
+  u64,
+  u256,
+  type Run,
+} from "@/lib/chain";
+import {
+  display,
+  hashes,
+  parseSlip,
+  payCode,
+  prove,
+  scalar,
+  secretValue,
+  validate,
+  type Slip,
+} from "@/lib/payroll";
+
+const key = "paymage:employee";
+type Identity = { secret: bigint; code: string };
+type Checked = {
+  slip: Slip;
+  run: Run;
+  nullifiers: bigint[];
+  spent: boolean[];
+  burns: Record<string, string>;
+};
+
+async function identity(value: string): Promise<Identity> {
+  const secret = secretValue.parse(value);
+  return { secret, code: await payCode((await hashes()).owner(secret)) };
+}
+
+async function openSlip(hash: string, secret: bigint): Promise<Checked> {
+  const slip = parseSlip(hash, contract);
+  const run = await getRun(slip.run);
+  const nullifiers = validate(
+    await hashes(),
+    slip,
+    secret,
+    run.notes_root,
+    run.token,
+  );
+  const spent: boolean[] = [];
+  for (const n of nullifiers)
+    spent.push(await read("is_spent", u64(slip.run), u256(n)));
+  const burns: Record<string, string> = {};
+  if (run.token === "USDC" && spent.some(Boolean)) {
+    for (const n of nullifiers) {
+      const saved = localStorage.getItem(
+        "burn:" + contract + ":" + slip.run + ":" + n,
+      );
+      if (saved) burns[String(n)] = saved;
+    }
+    const events = await claims(slip.run).catch(() => []);
+    for (const event of events) {
+      if (event.destination.startsWith("Domain 6 "))
+        burns[String(event.nullifier)] = event.hash;
+    }
+  }
+  return { slip, run, nullifiers, spent, burns };
+}
+
+export default function Me() {
+  const [person, setPerson] = useState<Identity>();
+  const [hash, setHash] = useState("");
+  const [info, setInfo] = useState<Checked>();
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const file = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const sync = () => {
+      setHash(location.hash);
+      setInfo(undefined);
+      setError("");
+    };
+    sync();
+    const saved = localStorage.getItem(key) ?? String(scalar());
+    localStorage.setItem(key, saved);
+    identity(saved)
+      .then(setPerson)
+      .catch(() => setError("Could not load your pay code. Restore a backup."))
+      .finally(() => setLoading(false));
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  useEffect(() => {
+    if (!hash || !person) return;
+    let current = true;
+    setLoading(true);
+    setError("");
+    openSlip(hash, person.secret)
+      .then((data) => {
+        if (current) setInfo(data);
+      })
+      .catch((e) => {
+        if (current) setError(message(e));
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [person, hash, revision]);
+
+  async function restore(input: HTMLInputElement) {
+    const selected = input.files?.[0];
+    if (!selected) return;
+    input.value = "";
+    try {
+      if (selected.size > 1024) throw Error();
+      const backup = JSON.parse(await selected.text());
+      const next = await identity(backup.secret);
+      if (backup.code !== next.code) throw Error();
+      if (
+        person &&
+        person.code !== next.code &&
+        !confirm(
+          "Replace the current pay code? Back it up first to keep access to its payslips.",
+        )
+      )
+        return;
+      localStorage.setItem(key, String(next.secret));
+      setInfo(undefined);
+      setPerson(next);
+      setError("");
+    } catch {
+      setError("Invalid backup. Choose the original PayMage backup file.");
+    }
+  }
+  function backup() {
+    if (!person) return;
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify({ ...person, secret: String(person.secret) })], {
+        type: "application/json",
+      }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "paymage-backup.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return (
+    <>
+      <h1>Get paid</h1>
+      <div className="grid employee">
+        <section className="panel">
+          <h2>
+            <KeyRound /> Your pay code
+          </h2>
+          <p>Send this code to your employer.</p>
+          {person && (
+            <>
+              <code className="paycode">{person.code}</code>
+              <CopyButton label="Copy pay code" value={person.code} />
+            </>
+          )}
+          <hr />
+          <h2>Browser backup</h2>
+          <p>
+            Your secret lives here. Keep your backup private. Anyone with it and
+            a payslip can claim your pay.
+          </p>
+          <div className="actions">
+            <button disabled={!person} onClick={backup}>
+              <Download />
+              Back up
+            </button>
+            <button onClick={() => file.current?.click()}>
+              <Upload />
+              Restore
+            </button>
+            <input
+              aria-label="Backup file"
+              ref={file}
+              hidden
+              type="file"
+              accept=".json"
+              onChange={(e) => restore(e.currentTarget)}
+            />
+          </div>
+        </section>
+        <section className="panel">
+          <h2>Private payslip</h2>
+          {loading && <p role="status">Loading and checking…</p>}
+          {error && <p role="alert">{error}</p>}
+          {!loading && !hash && (
+            <p>
+              Open the payslip link from your employer in this browser to see
+              your notes.
+            </p>
+          )}
+          {info && person && (
+            <Payslip
+              key={hash + person.code}
+              info={info}
+              secret={person.secret}
+              reload={() => setRevision((r) => r + 1)}
+            />
+          )}
+          {hash && !loading && !info && (
+            <button onClick={() => setRevision(revision + 1)}>
+              Check again
+            </button>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
+function Payslip({
+  info,
+  secret,
+  reload,
+}: {
+  info: Checked;
+  secret: bigint;
+  reload: () => void;
+}) {
+  const { wallet, refresh } = useWallet();
+  const time = useClock();
+  const { slip, run, nullifiers, spent, burns } = info;
+  const [base, setBase] = useState(false);
+  const [destination, setDestination] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  async function claim(i: number) {
+    if (!wallet) return setError("Choose a wallet above to submit the claim.");
+    const note = slip.notes[i];
+    const nullifier = nullifiers[i];
+    const id = u64(slip.run);
+    setError("");
+    setBusy("Checking destination…");
+    try {
+      const recipient = payout(base, destination.trim());
+      const payoutHash = await read("payout_hash", id, recipient);
+      const path = (await hashes()).tree(slip.leaves, note.index);
+      setBusy("Proving in your browser…");
+      const proof = await prove("Claim", {
+        ...path,
+        amount: note.amount,
+        unlockAt: note.unlockAt,
+        salt: note.salt,
+        secret,
+        nullifier,
+        payoutHash,
+      });
+      setBusy("Waiting for signature and confirmation…");
+      const { hash } = await submit(
+        wallet,
+        "claim",
+        [
+          id,
+          proofVal(proof),
+          u256(nullifier),
+          i128(note.amount),
+          u64(note.unlockAt),
+          recipient,
+        ],
+        "Claim " +
+          display(note.amount) +
+          " " +
+          run.token +
+          " to " +
+          destination,
+      );
+      if (base)
+        localStorage.setItem(
+          "burn:" + contract + ":" + slip.run + ":" + nullifier,
+          hash,
+        );
+      refresh();
+      reload();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  return (
+    <>
+      <p>
+        <Link href={"/run/" + slip.run}>Run #{String(slip.run)}</Link> · Expires{" "}
+        {date(run.expires_at)}
+      </p>
+      {!spent.every(Boolean) && BigInt(time) < run.expires_at && (
+        <fieldset disabled={!!busy}>
+          {run.token === "USDC" && (
+            <label>
+              Destination network
+              <select
+                value={base ? "Base" : "Stellar"}
+                onChange={(e) => {
+                  setBase(e.target.value === "Base");
+                  setDestination("");
+                }}
+              >
+                <option>Stellar</option>
+                <option value="Base">Base Sepolia via CCTP</option>
+              </select>
+            </label>
+          )}
+          <label>
+            {base ? "Base Sepolia address" : "Stellar address"}
+            <input
+              value={destination}
+              placeholder={base ? "0x…" : "G… or C…"}
+              onChange={(e) => setDestination(e.target.value)}
+            />
+          </label>
+          {!base && wallet && (
+            <button onClick={() => setDestination(wallet.address)}>
+              Use my wallet address
+            </button>
+          )}
+          <p>
+            Your signing wallet, claim amount and destination are public. Claim
+            to a fresh address for privacy.
+            {!base &&
+              run.token === "USDC" &&
+              " The account needs a Circle USDC trustline."}
+          </p>
+        </fieldset>
+      )}
+      {slip.notes.map((note, i) => {
+        const left = note.unlockAt - BigInt(time);
+        const invalid = note.unlockAt >= run.expires_at;
+        const state = spent[i]
+          ? "Claimed"
+          : invalid
+            ? "Unlocks at or after expiry"
+            : BigInt(time) >= run.expires_at
+              ? "Expired"
+              : left > 0n
+                ? "Locked · " + left / 60n + "m " + (left % 60n) + "s"
+                : "Ready";
+        const burn = burns[String(nullifiers[i])];
+        return (
+          <div className="note" key={note.index}>
+            <div className="row">
+              <b>
+                {display(note.amount)} {run.token}
+              </b>
+              <span>{state}</span>
+              {state === "Ready" && (
+                <button
+                  className="primary"
+                  disabled={!!busy}
+                  onClick={() => claim(i)}
+                >
+                  Claim
+                </button>
+              )}
+            </div>
+            <small>Unlocks {date(note.unlockAt)}</small>
+            {spent[i] && burn && <Burn hash={burn} />}
+          </div>
+        );
+      })}
+      <div role="status">{busy}</div>
+      {error && <p role="alert">{error}</p>}
+      <button disabled={!!busy} onClick={reload}>
+        Refresh notes
+      </button>
+    </>
+  );
+}

@@ -1,0 +1,197 @@
+"use client";
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+} from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Orbit, Copy, Check, WalletCards, ChevronDown } from "lucide-react";
+import { account, buyUsdc, connect, type Wallet } from "@/lib/wallet";
+import { now, parseAmount } from "@/lib/payroll";
+
+type Session = { wallet?: Wallet; refresh: () => void };
+const Context = createContext<Session>({ refresh: () => {} });
+export const useWallet = () => useContext(Context);
+export const message = (error: unknown) =>
+  error instanceof Error ? error.message : "Please try again.";
+export const date = (seconds: bigint) =>
+  new Date(Number(seconds) * 1000).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+
+export function useClock() {
+  const [time, setTime] = useState(now);
+  useEffect(() => {
+    const timer = setInterval(() => setTime(now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return time;
+}
+
+export function CopyButton({
+  value,
+  label = "Copy",
+}: {
+  value: string;
+  label?: string;
+}) {
+  const [status, set] = useState("");
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          set("Copied");
+        } catch {
+          set("Copy manually");
+        }
+        setTimeout(() => set(""), 2500);
+      }}
+    >
+      {status === "Copied" ? <Check /> : <Copy />}
+      <span aria-live="polite">{status || label}</span>
+    </button>
+  );
+}
+
+export function Shell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  const [wallet, setWallet] = useState<Wallet>();
+  const [balance, setBalance] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [amount, setAmount] = useState("10");
+  const [open, setOpen] = useState(false);
+  const refresh = useCallback(() => {
+    if (wallet)
+      account(wallet.address)
+        .then(({ XLM, USDC }) =>
+          setBalance((XLM || 0) + " XLM · " + (USDC || 0) + " USDC"),
+        )
+        .catch(() => setBalance("Balance unavailable"));
+  }, [wallet]);
+  useEffect(refresh, [refresh]);
+  async function act(label: string, fn: () => Promise<void>) {
+    setBusy(label);
+    setError("");
+    try {
+      await fn();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  function choose(test: boolean) {
+    act("Connecting…", async () => {
+      setWallet(await connect(test));
+    });
+  }
+  return (
+    <Context.Provider value={{ wallet, refresh }}>
+      <header>
+        <div className="wrap bar">
+          <Link href="/" className="brand">
+            <Orbit />
+            PayMage
+          </Link>
+          <span className="network">Testnet</span>
+          {path !== "/" && (
+            <>
+              <nav>
+                <Link
+                  aria-current={path === "/pay" ? "page" : undefined}
+                  href="/pay"
+                >
+                  Pay a team
+                </Link>
+                <Link
+                  aria-current={path === "/me" ? "page" : undefined}
+                  href="/me"
+                >
+                  Get paid
+                </Link>
+              </nav>
+              <div className="wallet">
+                {wallet ? (
+                  <button aria-expanded={open} onClick={() => setOpen(!open)}>
+                    <WalletCards />
+                    {wallet.address.slice(0, 5)}…{wallet.address.slice(-4)}
+                    <ChevronDown />
+                  </button>
+                ) : (
+                  <>
+                    <button disabled={!!busy} onClick={() => choose(false)}>
+                      Freighter
+                    </button>
+                    <button disabled={!!busy} onClick={() => choose(true)}>
+                      Use a test wallet
+                    </button>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </header>
+      <main className="wrap">
+        {path !== "/" && (
+          <>
+            {wallet && open && (
+              <section className="panel balance">
+                <div>
+                  <h2>{wallet.test ? "Test wallet" : "Freighter"}</h2>
+                  <p>{balance}</p>
+                  <code>{wallet.address}</code>
+                </div>
+                <div className="actions">
+                  <CopyButton label="Copy address" value={wallet.address} />
+                  <button
+                    onClick={() => {
+                      setWallet(undefined);
+                      setOpen(false);
+                      setBalance("");
+                    }}
+                  >
+                    Disconnect
+                  </button>
+                </div>
+                {wallet.test && (
+                  <div className="actions">
+                    <label>
+                      Test USDC
+                      <input
+                        value={amount}
+                        inputMode="decimal"
+                        onChange={(e) => setAmount(e.target.value)}
+                      />
+                    </label>
+                    <button
+                      disabled={!!busy}
+                      onClick={() =>
+                        act("Getting USDC…", async () => {
+                          await buyUsdc(wallet, parseAmount(amount, "USDC"));
+                          refresh();
+                        })
+                      }
+                    >
+                      Swap XLM for USDC
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+            {busy && <p role="status">{busy}</p>}
+            {error && <p role="alert">{error}</p>}
+          </>
+        )}
+        {children}
+      </main>
+    </Context.Provider>
+  );
+}

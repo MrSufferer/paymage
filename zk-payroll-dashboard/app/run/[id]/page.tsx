@@ -1,0 +1,154 @@
+"use client";
+import { useState, useEffect } from "react";
+import { Globe2, LockKeyhole } from "lucide-react";
+import { date, message, useClock, useWallet } from "@/components/shell";
+import { display, runId } from "@/lib/payroll";
+import { claims, getRun, submit, u64, type Claim, type Run } from "@/lib/chain";
+
+export default function PublicRun({ params }: { params: { id: string } }) {
+  const { wallet, refresh } = useWallet();
+  const time = useClock();
+  const [run, setRun] = useState<Run>();
+  const [events, setEvents] = useState<Claim[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setError("");
+    setRun(undefined);
+    setEvents([]);
+    setBusy("Reading testnet…");
+    async function load() {
+      const id = runId.safeParse(params.id);
+      if (!id.success) throw Error("Invalid run number.");
+      const result = await getRun(id.data);
+      if (active) setRun(result);
+      if (result.claimed > 0n) {
+        const list = await claims(id.data);
+        if (active) setEvents(list);
+      }
+    }
+    load()
+      .catch((e) => {
+        if (active) setError(message(e));
+      })
+      .finally(() => {
+        if (active) setBusy("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [params.id, revision]);
+
+  async function reclaim() {
+    if (!wallet)
+      return setError("Choose a wallet above to submit the transaction.");
+    setError("");
+    setBusy("Reclaiming…");
+    try {
+      await submit(
+        wallet,
+        "reclaim",
+        [u64(BigInt(params.id))],
+        "Return the remaining funds to the employer.",
+      );
+      refresh();
+      setRevision(revision + 1);
+    } catch (e) {
+      setError(message(e));
+      setBusy("");
+    }
+  }
+  const expired = run && BigInt(time) >= run.expires_at;
+  return (
+    <>
+      <h1>Run #{params.id}</h1>
+      <div role="status">{busy}</div>
+      {error && <p role="alert">{error}</p>}
+      {run && (
+        <div className="grid">
+          <section className="panel">
+            <h2>
+              <Globe2 /> Public on Stellar
+            </h2>
+            <p className="amount">
+              {display(run.total)} {run.token}
+            </p>
+            <dl>
+              <dt>State</dt>
+              <dd>
+                {run.reclaimed
+                  ? "Reclaimed"
+                  : expired
+                    ? "Expired"
+                    : run.claimed === run.total
+                      ? "Fully claimed"
+                      : "Active"}
+              </dd>
+              <dt>Funded</dt>
+              <dd>
+                {display(run.total)} {run.token}
+              </dd>
+              <dt>Claimed</dt>
+              <dd>
+                {display(run.claimed)} {run.token}
+              </dd>
+              <dt>Expiry</dt>
+              <dd>{date(run.expires_at)}</dd>
+              <dt>Blend yield</dt>
+              <dd>{run.earn ? "Enabled" : "Off"}</dd>
+            </dl>
+            <p>Employer</p>
+            <code>{run.employer}</code>
+            {expired &&
+              !run.reclaimed &&
+              (run.earn ? run.shares > 0n : run.total > run.claimed) && (
+                <button disabled={!!busy} onClick={reclaim}>
+                  Reclaim for employer
+                </button>
+              )}
+            <hr />
+            <h2>Claims</h2>
+            <p>Claim amounts and destination addresses are public.</p>
+            {run.claimed === 0n && <p>No claims yet.</p>}
+            {events.map((event) => (
+              <div className="note" key={String(event.nullifier)}>
+                <b>
+                  {display(event.amount)} {run.token}
+                </b>
+                <code>{event.destination}</code>
+              </div>
+            ))}
+            {!busy &&
+              events.reduce((total, e) => total + e.amount, 0n) !==
+                run.claimed && (
+                <p>
+                  Some claims are outside the available event history. The
+                  claimed total comes from the contract.
+                </p>
+              )}
+          </section>
+          <aside className="panel">
+            <h2>
+              <LockKeyhole /> Kept private
+            </h2>
+            <ul>
+              <li>Names</li>
+              <li>Number of people</li>
+              <li>Who made each claim</li>
+              <li>Individual salaries</li>
+            </ul>
+            <p>
+              The contract omits these details. A distinctive amount or a known
+              address can still identify someone.
+            </p>
+          </aside>
+        </div>
+      )}
+      <button disabled={!!busy} onClick={() => setRevision(revision + 1)}>
+        Refresh run
+      </button>
+    </>
+  );
+}
