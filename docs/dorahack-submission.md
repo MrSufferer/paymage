@@ -1,215 +1,67 @@
-# DoraHack Project Submission — PayMage
+# PayMage
 
-Ready-to-paste fields for the DoraHack project page. Every fact below is sourced
-from the PayMage repository (circuits, contracts, dashboard, and testnet
-deployment).
+## Tagline
 
----
+Pay a team on Stellar without publishing who earned what.
 
-## Project Name
+## Short description
 
-PayMage
+An employer funds one XLM or USDC total. Employees use private payslips to claim individual notes as they unlock. A public run shows how much the employer funded, how much employees claimed and where each payment went. The employee names and salary list stay off chain.
 
-## One-Liner / Tagline
+## Problem
 
-Privacy-first payroll on Stellar Soroban — pay teams in USDC where individual
-salaries are hidden by zero-knowledge proofs and only the payroll total is public.
-The first step toward global payroll infrastructure with KYC, fiat on/off-ramp,
-and automation planned for the future.
+A team may want anyone to check its payroll spending while keeping the salary list private. If a payment identifies an employee, a public amount can reveal that person’s pay. Even a familiar wallet address can give the link away.
 
-## Project Description (long)
+## Solution
 
-PayMage lets an employer run a batch payroll on Stellar where the **total
-payroll amount** is provably correct and on-chain verifiable, but **each
-employee's individual salary stays hidden** behind a ZK commitment. Employees
-later withdraw their salary with their own ZK proof, without revealing which
-commitment is theirs.
+An employee sends a pay code to the employer. The employer enters salaries and a schedule. PayMage turns each payment into one or more notes, shuffles them and proves that their amounts add up to the funded total.
 
-The flow:
+Each employee gets a private link. Their browser checks the payslip against the funded run and uses their secret to prove they can spend a note. The employee can choose a fresh test address for signing and receiving on Stellar. A USDC recipient can also choose Base Sepolia.
 
-1. **Employee tree:** the employer registers employees as commitments
-   `Poseidon2(employeeId, salaryAmount, salt)` in a Merkle tree and publishes the
-   root to the `Payroll` smart contract.
-2. **Run payroll:** the employer generates a Groth16 `PayrollBatch` proof that,
-   for every committed employee, the salary is in range and belongs to the tree,
-   and that the **sum of all salaries equals the public `totalPayrollAmount`**.
-   The contract verifies the proof, checks the budget cap, escrows USDC into the
-   contract, and records the period. Individual salaries never appear on-chain.
-3. **Withdraw:** each employee generates a `PayrollWithdraw` proof showing they
-   know the preimage of a commitment, the commitment is in the period's tree, and
-   a nullifier is correctly derived. The contract checks the nullifier isn't
-   already spent, marks it spent, and releases USDC to the employee — without
-   revealing which employee drew down.
+## How Stellar is used
 
-Optionally, the employer can grant an **auditor** an encrypted view key so a
-compliance officer can decrypt salary blobs (stored as IPFS CIDs) without breaking
-the on-chain privacy guarantees.
+The employer signs one funding transaction on Stellar Testnet. A Soroban contract verifies the funding proof and holds the tokens or supplies XLM to Blend. The dashboard adds 0.0001 XLM to Blend deposits to cover rounding.
 
-PayMage is built on top of Nethermind's privacy-pools reference implementation
-for Stellar and reuses the Groth16 / BN254 verifier host functions available on
-Soroban (Protocol 22+).
+For each claim, Soroban checks the proof, unlock time and expiry. It records a single-use marker called a nullifier. It then transfers tokens on Stellar or calls Circle’s TokenMessengerMinter to burn USDC for a Base Sepolia recipient through CCTP. After expiry, anyone can trigger the return of remaining funds to the employer.
 
-## Problem It Solves
+## What is innovative
 
-On-chain payroll today leaks every employee's salary to the whole world. PayMage
-keeps the single number a business actually needs public — *did the
-company pay the right total* — while keeping *who got paid what* private and
-auditable only to authorized parties.
+Confidential-token payroll hides amounts while showing recipients. PayMage publishes claim amounts and destination addresses while keeping the link between a claim and an employee off chain. A 5 XLM claim might be one tranche of a 10 XLM salary. The public record gives no employee name or headcount.
 
-## How It Works / Architecture
+The claim proof binds the payout to the contract, run and destination. A different wallet can submit that proof without gaining the ability to redirect the payment. The employer can also recover from an interrupted submission because the browser knows the run ID and saves the payslip links before signing.
 
-- **Circuits (Circom, Groth16, Poseidon2):**
-  - `PayrollBatch(levels, n)` — proves each `salaryAmount ∈ [0, 2^50)`, each
-    commitment is in the employee Merkle tree, and `Σ salaryAmount === totalPayrollAmount`.
-    Public inputs: `[employeeRoot, totalPayrollAmount, payrollPeriodId]` (period id
-    is monotonic to prevent replay).
-  - `PayrollWithdraw(levels)` — proves knowledge of `(employeeId, salaryAmount,
-    salt)`, recomputes `commitmentId` and a `nullifier`, verifies the Merkle proof,
-    and constrains private salary to the public salary. Public inputs:
-    `[commitmentRoot, commitmentId, nullifier, salaryAmount]`.
-- **Smart contracts (Rust / Soroban / soroban-sdk):**
-  - `Payroll` — admin (set employee root, budget cap, token, verifiers, auditor
-    view keys), `run_payroll` (verify + budget check + USDC escrow + period
-    record + commitment->IPFS-CID map), `withdraw` (employee self-service proof
-    verification + nullifier double-spend guard + USDC payout). Proactive TTL
-    extension on hot keys to avoid RestoreFootprint costs.
-  - `CircomGroth16Verifier` — on-chain Groth16 verification using the BN254 host
-    functions; two instances (one for batch, one for withdraw VKs).
-  - USDC via the Stellar Asset Contract (SAC) `TokenClient`.
-- **Prover (Rust → WASM):** `payroll-prover` and `poseidon-wasm` crates compile to
-  WebAssembly, so proofs are generated **client-side in the browser** — no private
-  inputs ever touch a server.
-- **Dashboard (Next.js 14 App Router):** Freighter wallet, Zustand stores,
-  `zkEngine` initializes `payroll.wasm` + verification key in-browser
-  (`/public/zk/`), with a `MockZkEngine` fallback for dev. Payroll wizard steps:
-  review → proof → confirm → submit. Pages: dashboard, employees, treasury,
-  payroll/run, compliance (view keys), history, setup wizard.
+## Who it is for
 
-## What's New / Original Contribution
+Teams paying employees or contractors in XLM or USDC, especially when pay unlocks in installments. The employer can share the public run for review and send each payslip privately.
 
-PayMage is a payroll-specific zero-knowledge payment system for Stellar:
+## Tech stack
 
-- New `PayrollBatch` and `PayrollWithdraw` Circom circuits (range-checked salaries,
-  sum conservation in batch, nullifier-based withdrawal).
-- New `payroll` Soroban contract with budget cap, period counter, commitment→IPFS
-  CID records, auditor encrypted-view-key registry, and double-withdraw
-  nullifier tracking.
-- New `payroll-prover` / `poseidon-wasm` crates to prove in the browser.
-- New `zk-payroll-dashboard` Next.js frontend dedicated to the payroll flow
-  (employee management, treasury, compliance view-key management, history).
+- Stellar Testnet, Soroban contracts in Rust, Freighter and the Stellar JavaScript SDK.
+- Circom circuits, Groth16 proofs over BN254 and Poseidon2 commitments. The fund circuit has 53,949 constraints. The claim circuit has 4,334.
+- Next.js, React and TypeScript. A Web Worker runs the Rust prover as WebAssembly and verifies proofs locally. In Chrome on one Mac, funding took about 11 seconds to prove and claiming took about 1.2–1.4 seconds.
+- Circle CCTP for USDC transfers to Base Sepolia and Blend for optional XLM yield.
 
-## Technologies / Built With
+PayMage uses Nethermind’s Stellar privacy-pools reference implementation and Horizen Labs’ Poseidon2 implementation. [Nethermind](https://github.com/NethermindEth/stellar-private-transactions) · [Horizen Labs](https://github.com/HorizenLabs/poseidon2)
 
-- **Blockchain:** Stellar (Soroban smart contracts), Stellar Asset Contract (USDC)
-- **ZK:** Circom 2.2.2, Groth16 over BN254, Poseidon2 (Horizen Labs impl), Circom
-  Merkle proofs, Num2Bits range checks
-- **Contracts:** Rust, soroban-sdk, on-chain BN254 host functions (Protocol 22+)
-- **Prover:** native Rust → WebAssembly (browser proving)
-- **Frontend:** Next.js 14 (App Router), TypeScript, Tailwind CSS, Lucide, Zustand
-  (persist), Freighter wallet, stellar-sdk
-- **Off-chain storage:** IPFS CIDs for encrypted salary blobs
-- **Tooling:** Cargo workspaces, stellar-cli, Trusted Setup ceremony keys
-  (`deployments/testnet/circuit_keys/`)
+## Links
 
-## Tracks / Bounty Categories (pick all that apply)
+- [Demo](https://paymage.vercel.app)
+- [Source code](https://github.com/MrSufferer/paymage)
+- Demo video `VIDEO_URL`
+- [Payroll contract on Stellar Expert](https://stellar.expert/explorer/testnet/contract/CAXIDK7KL2E3U3K4XTZPKX5EIST7BJ64QHOKG77OYTBDPH3UGQXAK6YZ)
+- [Browser XLM funding with Blend](https://stellar.expert/explorer/testnet/tx/55ffb824c9151e2233f7675c8cd0805f24c6816cb542967177f6e4af9803b4c0) · [XLM claim](https://stellar.expert/explorer/testnet/tx/20c74d167bf34c41adbc8c9bf619de307fa3084dbe0e99bd542c7020cfdacc92)
+- [Browser USDC funding](https://stellar.expert/explorer/testnet/tx/b9ca996177951eec9e1bc8b1a18f7f042ae405e78a3a4566410ea4c3b3d6fb07) · [CCTP claim and burn](https://stellar.expert/explorer/testnet/tx/b75ed50ac09133e3d3fe8c1455cadd08d1322929e6d1dd7a0cda2ba3206c7318)
 
-- Stellar / Soroban track
-- Privacy / ZK track
-- Best use of zero-knowledge proofs
-- Best use of Stellar Asset Contract (USDC)
-- Real-world / fintech use case
+Circle's attestation service confirmed the CCTP burn. Receiving on Base Sepolia was simulated with `eth_call` and accepted. No mint transaction was sent.
 
-## Live Demo / Deployment
+## Known limits
 
-- **Network:** Stellar Testnet
-- **Deployed contracts** (latest entry in `deployments/testnet/deployments.json`):
-  - Payroll contract: `CDSODUB6ZYOB5VZ4GV6MD2NAZ3RA3KZ73RVOBNZMFVXOO7CLLYWTUXNF`
-  - Payroll verifier: `CCSE6A4JH4KDWE63XMJ62LZBJTKJY4AEY3Q6FIACTKXZMNAX2NA7HRI6`
-  - Withdraw verifier: `CCARTGQLYGE2TCFFGPNC2B4IXUZJV4Y5QZWNHX4CXEREDLVIB3XYY5DH`
-  - USDC token (SAC): `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
-- **Circuit params deployed:** `PayrollBatch(10, 10)` — tree depth 10, batch size 10
-- Dashboard repo: `github.com/MrSufferer/paymage`
-- Demo URL: https://paymage.vercel.app
-- Demo video: https://youtu.be/1mcte2MPRvc
-- Recorded `run_payroll` transaction:
-  https://stellar.expert/explorer/testnet/tx/a27afe6f0bd9ef54cb3dc81658d3965b8e7d8e9f7b8a21e7146941e0cec60993
-- Recorded `withdraw` transaction:
-  https://stellar.expert/explorer/testnet/tx/a511f27bc833e32e6ce252d5ac83b7695ca189207114a6698a5737de5ee68ddb
+- Testnet only. The contracts are unaudited. The proving keys come from a development setup without a multi-party ceremony.
+- A run fits 32 notes. Multiple tranches and split amounts use extra slots.
+- The employer knows every salary. The employer address, total, claim amounts, destinations and signing wallets are public. A recognizable amount or address can identify someone.
+- Anyone with the employee backup and payslip can claim. The browser stores test wallet keys locally.
+- Blend losses can reduce what employees can claim. Testnet RPC retains about seven days of events, so older claims disappear from the app’s list while totals remain.
 
-## Key Features (bullet list)
+## Next steps
 
-- Private batch payroll with on-chain sum verification
-- Browser-side Groth16 proof generation (no private data leaves the client)
-- ZK employee withdrawal with nullifier-based double-spend protection
-- Budget cap enforcement per payroll period
-- Merkle-root employee registry, updatable by admin
-- Auditor compliance view: encrypted view-key grants + revocation
-- Monotonic period IDs prevent replay attacks
-- USDC escrow via Stellar Asset Contract
-
-## Roadmap / Milestones
-
-- Done: PayrollBatch + PayrollWithdraw circuits, Payroll contract, browser WASM
-  prover, Next.js dashboard, testnet deployment, E2E proof→contract test.
-- Next: trusted-setup scaling to larger batches (target 500 employees/batch per
-  circuit design spec), IPFS pinning service integration for encrypted salary
-  blobs, mainnet security audit.
-- Later: full amount privacy (range-proven hidden amounts instead of public
-  `salaryAmount` on withdraw), multi-asset payroll, scheduled/recurring payroll,
-  ASP-style compliance set integration.
-- Future (global payroll infrastructure): KYC/KYB onboarding (Sumsub), fiat
-  on/off-ramp via SEP-24/SEP-31 anchors, payroll automation via off-chain keeper,
-  passkey smart accounts, and an API layer for third-party HR/finance tools —
-  all designed to extend the ZK privacy core into a full production platform.
-
-## Challenges We Ran Into
-
-- BN254 scalar-field overflow handling: salaries range-checked to `< 2^50` to stay
-  safely below the BN254 scalar field while still covering all realistic USDC
-  amounts (up to ~100M USDC in stroops).
-- Proof period-id had to be carried as a BN254 field element and converted to u64
-  in-contract with non-canonical rejection, since the verifier only sees field
-  elements.
-- Soroban storage TTL: hot-path keys need proactive `extend_ttl` to avoid
-  expensive `RestoreFootprint` for archived payroll periods.
-- Browser proving performance and WASM artifact loading in Next.js (asyncWebAssembly
-  + standalone output config).
-
-## Accomplishments We're Proud Of
-
-- Real Groth16 proofs generated in the browser, verified on-chain by a Soroban
-  contract (not mocked) — confirmed by the native-Rust E2E test that runs the
-  same prover the browser WASM wraps.
-- Salary amounts hidden at deposit/run-time while withdrawal provably cannot
-  double-spend.
-- Compliance layer (auditor encrypted view keys) without sacrificing on-chain
-  privacy.
-
-## What We Learned
-
-- Designing ZK circuits where public inputs must match what a Soroban contract can
-  cheaply validate (field-element ↔ u64/u128 ↔ U256 conversions are the tricky
-  boundary).
-- The trade-off that `salaryAmount` is public on withdrawal (needed for the USDC
-  transfer) — and the design note in the circuit showing the confidential-transfer
-  upgrade path for future full amount privacy.
-
-## Team
-
-- `[Team lead name / role]` — `[GitHub / handle]`
-- `[Member 2]` — `[role / handle]`
-- `[Member 3]` — `[role / handle]`
-
-## Useful Links
-
-- Dashboard repo: https://github.com/MrSufferer/paymage
-- Stellar Soroban docs: https://soroban.stellar.org/docs
-- Circom: https://docs.circom.io
-- Poseidon2 (Horizen Labs): https://github.com/HorizenLabs/poseidon2
-
-## Status / Disclosure
-
-Work in progress and not audited — reference implementation of private payroll on
-Stellar (PayMage). Do not use with real assets in production yet. The content of
-this submission may have been refined/augmented with LLM assistance and reviewed
-by the team.
+Verify a Base Sepolia receipt with a submitted mint transaction. Test recovery on a second device with employees. Arrange an independent review of the circuits and contracts and a multi-party ceremony for the proving keys.
