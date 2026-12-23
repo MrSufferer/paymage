@@ -6,7 +6,7 @@
 //!   cargo run -p e2e-tests --bin testnet_payroll_e2e
 //! ```
 //!
-//! `PAYROLL_EARN=true` supplies the run to Blend (default false).
+//! `PAYROLL_EARN=true` supplies the run plus 1,000 extra stroops to Blend (default false).
 //! `PAYROLL_PAYOUT=stellar` (default) pays `STELLAR_RECIPIENT` or the source.
 //! `PAYROLL_PAYOUT=cctp` requires `CCTP_RECIPIENT` (20 or 32 bytes of hex)
 //! and uses `CCTP_DOMAIN` (default 6). The claim initiates a burn on Stellar.
@@ -62,7 +62,9 @@ fn main() -> Result<()> {
     };
     let payout = payout.to_string();
     let token = env::var("PAYROLL_TOKEN").unwrap_or_else(|_| default_token.to_string());
-    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/testnet-payroll-e2e");
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/testnet-payroll-e2e")
+        .join(std::process::id().to_string());
     fs::create_dir_all(&out_dir)?;
 
     let invoke = |send: &str, args: &[&str]| {
