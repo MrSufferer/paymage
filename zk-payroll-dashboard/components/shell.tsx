@@ -4,16 +4,26 @@ import {
   useContext,
   useState,
   useEffect,
+  useRef,
   useCallback,
 } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Orbit, Copy, Check, WalletCards, ChevronDown } from "lucide-react";
-import { account, buyUsdc, connect, type Wallet } from "@/lib/wallet";
+import {
+  account,
+  buyUsdc,
+  connect,
+  type Approve,
+  type Wallet,
+} from "@/lib/wallet";
 import { now, parseAmount } from "@/lib/payroll";
 
-type Session = { wallet?: Wallet; refresh: () => void };
-const Context = createContext<Session>({ refresh: () => {} });
+type Session = { wallet?: Wallet; refresh: () => void; approve: Approve };
+const Context = createContext<Session>({
+  refresh: () => {},
+  approve: async () => false,
+});
 export const useWallet = () => useContext(Context);
 export const message = (error: unknown) =>
   error instanceof Error ? error.message : "Please try again.";
@@ -61,6 +71,25 @@ export function CopyButton({
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const resolve = useRef<(approved: boolean) => void>();
+  const [prompt, setPrompt] = useState({
+    title: "",
+    description: "",
+    action: "",
+  });
+  const approve: Approve = (title, description, action) =>
+    new Promise((done) => {
+      if (!dialog.current || resolve.current) return done(false);
+      resolve.current = done;
+      setPrompt({ title, description, action });
+    });
+  useEffect(() => {
+    if (resolve.current && dialog.current) {
+      dialog.current.returnValue = "";
+      dialog.current.showModal();
+    }
+  }, [prompt]);
   const [wallet, setWallet] = useState<Wallet>();
   const [balance, setBalance] = useState("");
   const [error, setError] = useState("");
@@ -91,11 +120,29 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }
   function choose(test: boolean) {
     act("Connecting…", async () => {
-      setWallet(await connect(test));
+      setWallet(await connect(test, approve));
     });
   }
   return (
-    <Context.Provider value={{ wallet, refresh }}>
+    <Context.Provider value={{ wallet, refresh, approve }}>
+      <dialog
+        ref={dialog}
+        aria-labelledby="approval-title"
+        aria-describedby="approval-details"
+        onClose={(event) => {
+          resolve.current?.(event.currentTarget.returnValue === "accept");
+          resolve.current = undefined;
+        }}
+      >
+        <h2 id="approval-title">{prompt.title}</h2>
+        <p id="approval-details">{prompt.description}</p>
+        <form method="dialog" className="actions">
+          <button value="reject">Reject</button>
+          <button value="accept" className="primary">
+            {prompt.action}
+          </button>
+        </form>
+      </dialog>
       <header>
         <div className="wrap bar">
           <Link href="/" className="brand">

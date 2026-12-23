@@ -27,16 +27,15 @@ import {
   display,
   hashes,
   parseSlip,
-  payCode,
+  employeeKey,
+  identity,
+  localIdentity,
+  type Identity,
   prove,
-  scalar,
-  secretValue,
   validate,
   type Slip,
 } from "@/lib/payroll";
 
-const key = "paymage:employee";
-type Identity = { secret: bigint; code: string };
 type Checked = {
   slip: Slip;
   run: Run;
@@ -44,11 +43,6 @@ type Checked = {
   spent: boolean[];
   burns: Record<string, string>;
 };
-
-async function identity(value: string): Promise<Identity> {
-  const secret = secretValue.parse(value);
-  return { secret, code: await payCode((await hashes()).owner(secret)) };
-}
 
 async function openSlip(hash: string, secret: bigint): Promise<Checked> {
   const slip = parseSlip(hash, contract);
@@ -81,6 +75,7 @@ async function openSlip(hash: string, secret: bigint): Promise<Checked> {
 }
 
 export default function Me() {
+  const { approve } = useWallet();
   const [person, setPerson] = useState<Identity>();
   const [hash, setHash] = useState("");
   const [info, setInfo] = useState<Checked>();
@@ -95,9 +90,7 @@ export default function Me() {
       setError("");
     };
     sync();
-    const saved = localStorage.getItem(key) ?? String(scalar());
-    localStorage.setItem(key, saved);
-    identity(saved)
+    localIdentity()
       .then(setPerson)
       .catch(() => setError("Could not load your pay code. Restore a backup."))
       .finally(() => setLoading(false));
@@ -136,12 +129,14 @@ export default function Me() {
       if (
         person &&
         person.code !== next.code &&
-        !confirm(
-          "Replace the current pay code? Back it up first to keep access to its payslips.",
-        )
+        !(await approve(
+          "Replace the current pay code?",
+          "Back it up first to keep access to its payslips.",
+          "Replace pay code",
+        ))
       )
         return;
-      localStorage.setItem(key, String(next.secret));
+      localStorage.setItem(employeeKey, String(next.secret));
       setInfo(undefined);
       setPerson(next);
       setError("");

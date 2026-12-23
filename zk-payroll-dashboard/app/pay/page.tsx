@@ -9,6 +9,7 @@ import {
   baseUnits,
   earnBuffer,
   hashes,
+  localIdentity,
   now,
   parseAmount,
   prepare,
@@ -62,6 +63,7 @@ export default function Pay() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<Entry[]>([]);
+  const [myCode, setMyCode] = useState("");
   const plan = preview(people, token, Number(count));
 
   const deposit = plan.total + (earn ? earnBuffer : 0n);
@@ -86,6 +88,27 @@ export default function Pay() {
           .catch((e) => setError(message(e)));
       }
   }, []);
+
+  async function addMyself() {
+    setBusy("Getting your pay code…");
+    setError("");
+    try {
+      const { code } = await localIdentity();
+      setMyCode(code);
+      const index = people.findIndex((p) => !p.code && !p.name && !p.salary);
+      setPeople(
+        index < 0
+          ? [...people, { ...blank, code }]
+          : people.map((p, i) => (i === index ? { ...p, code } : p)),
+      );
+    } catch {
+      setError(
+        "Could not create your pay code. Check browser storage or restore your backup on Get paid.",
+      );
+    } finally {
+      setBusy("");
+    }
+  }
 
   async function fund() {
     setError("");
@@ -126,6 +149,9 @@ export default function Pay() {
         people.map((p) => p.name),
         drafts,
       );
+      entry.slips.forEach((slip, i) => {
+        if (myCode && people[i].code === myCode) slip.mine = true;
+      });
       setBusy("Proving in your browser…");
       const proof = await prove("Fund", inputs);
       setBusy("Waiting for signature and confirmation…");
@@ -200,12 +226,17 @@ export default function Pay() {
                 Send each link privately to its owner. These links are saved in
                 this browser.
               </p>
-              {entry.slips.map(({ name, data }, i) => {
+              {entry.slips.map(({ name, data, mine }, i) => {
                 const url = location.origin + "/me" + data;
                 return (
                   <div className="row" key={i}>
                     <b>{name}</b>
-                    <a href={url}>Open payslip</a>
+                    <a
+                      className={mine ? "button primary" : undefined}
+                      href={url}
+                    >
+                      {mine ? "Open my payslip" : "Open payslip"}
+                    </a>
                     <CopyButton value={url} label="Copy link" />
                   </div>
                 );
@@ -266,14 +297,26 @@ export default function Pay() {
                 )}
               </div>
             ))}
-            <button
-              type="button"
-              disabled={people.length >= 32}
-              onClick={() => setPeople([...people, blank])}
-            >
-              <Plus />
-              Add person
-            </button>
+            <div className="actions">
+              <button
+                type="button"
+                disabled={people.length >= 32}
+                onClick={() => setPeople([...people, blank])}
+              >
+                <Plus />
+                Add person
+              </button>
+              <button
+                type="button"
+                disabled={
+                  people.length >= 32 ||
+                  people.some((p) => !!myCode && p.code === myCode)
+                }
+                onClick={addMyself}
+              >
+                Add myself
+              </button>
+            </div>
           </section>
           <section className="panel">
             <h2>Payment schedule</h2>

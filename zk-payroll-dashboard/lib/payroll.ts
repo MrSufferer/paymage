@@ -91,6 +91,22 @@ export async function readCode(code: string) {
   throw Error("Invalid pay code. Copy the whole code from Get paid.");
 }
 
+export const employeeKey = "paymage:employee";
+export type Identity = { secret: bigint; code: string };
+
+export async function identity(value: string): Promise<Identity> {
+  const secret = secretValue.parse(value);
+  return { secret, code: await payCode((await hashes()).owner(secret)) };
+}
+
+export async function localIdentity() {
+  const saved = localStorage.getItem(employeeKey);
+  if (saved) return identity(saved);
+  const secret = String(scalar());
+  localStorage.setItem(employeeKey, secret);
+  return identity(secret);
+}
+
 const decimal = z
   .string()
   .regex(/^(0|[1-9]\d{0,76})$/)

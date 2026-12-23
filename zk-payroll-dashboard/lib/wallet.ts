@@ -24,34 +24,53 @@ export type Wallet = {
   sign(tx: Transaction, summary: string): Promise<Transaction>;
 };
 
-export async function connect(test: boolean): Promise<Wallet> {
-  if (test) {
-    const key = "paymage:test-wallet";
-    const saved = localStorage.getItem(key);
-    const pair = saved ? Keypair.fromSecret(saved) : Keypair.random();
-    const address = pair.publicKey();
-    if (!saved) localStorage.setItem(key, pair.secret());
-    if (
-      !saved ||
-      (await fetch(horizon + "/accounts/" + address)).status === 404
-    ) {
-      const response = await fetch(
-        "https://friendbot.stellar.org/?addr=" + address,
-      );
-      if (!response.ok)
-        throw Error("Friendbot could not fund the wallet. Try again.");
-    }
-    return {
-      address,
-      test,
-      async sign(tx, summary) {
-        if (!window.confirm(summary + "\nSign with your test wallet?"))
-          throw Error("Signature rejected.");
-        tx.sign(pair);
-        return tx;
-      },
-    };
+export type Approve = (
+  title: string,
+  description: string,
+  action: string,
+) => Promise<boolean>;
+
+async function testWallet(key: string, approve: Approve): Promise<Wallet> {
+  const saved = localStorage.getItem(key);
+  const pair = saved ? Keypair.fromSecret(saved) : Keypair.random();
+  const address = pair.publicKey();
+  if (!saved) localStorage.setItem(key, pair.secret());
+  if (
+    !saved ||
+    (await fetch(horizon + "/accounts/" + address)).status === 404
+  ) {
+    const response = await fetch(
+      "https://friendbot.stellar.org/?addr=" + address,
+    );
+    if (!response.ok)
+      throw Error("Friendbot could not fund the wallet. Try again.");
   }
+  return {
+    address,
+    test: true,
+    async sign(tx, summary) {
+      const details =
+        summary +
+        "\n\nSigning address\n" +
+        address +
+        "\nMaximum fee " +
+        display(BigInt(tx.fee)) +
+        " XLM";
+      if (
+        !(await approve("Sign on Stellar testnet", details, "Sign transaction"))
+      )
+        throw Error("Signature rejected.");
+      tx.sign(pair);
+      return tx;
+    },
+  };
+}
+
+export async function connect(
+  test: boolean,
+  approve: Approve,
+): Promise<Wallet> {
+  if (test) return testWallet("paymage:test-wallet", approve);
 
   const freighter = await import("@stellar/freighter-api");
   const { address, error } = await freighter.requestAccess();

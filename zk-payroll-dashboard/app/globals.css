@@ -180,6 +180,23 @@ select {
 .row {
   flex-wrap: wrap;
 }
+dialog {
+  width: min(440px, 92%);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 24px;
+}
+dialog::backdrop {
+  background: #13233d70;
+}
+dialog p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+dialog .actions {
+  justify-content: flex-end;
+}
 .hero {
   min-height: calc(90vh - 218px);
   display: grid;

@@ -7,7 +7,7 @@ export type Entry = {
   hash?: string;
   run: string;
   pending?: { employer: string; root: string };
-  slips: { name: string; data: string }[];
+  slips: { name: string; data: string; mine?: boolean }[];
 };
 
 export function createEntry(
