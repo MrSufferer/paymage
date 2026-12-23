@@ -155,6 +155,8 @@ pub enum Error {
     InsufficientShares = 14,
     /// The messenger did not pull the entire approved amount
     UnusedAllowance = 15,
+    /// Withdrawing a whole number of stroops would strand shares in this run
+    IncompleteReclaim = 16,
 }
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -405,11 +407,7 @@ impl Payroll {
             .extend_ttl(&spent, MIN_TTL, EXTEND_TO);
         if run.earn {
             // An error here reverts the whole claim, the nullifier included.
-            if run.shares == 0 {
-                return Err(Error::InsufficientShares);
-            }
-            let (index, _) = Self::pool_reserve(&env, &run.token);
-            Self::withdraw(&env, &mut run, index, amount)?;
+            Self::withdraw(&env, &mut run, Some(amount))?;
         }
         Self::store_run(&env, run_id, &run);
         Self::pay(&env, &run.token, &payout, amount)?;
@@ -431,16 +429,11 @@ impl Payroll {
         if env.ledger().timestamp() < run.expires_at {
             return Err(Error::RunNotExpired);
         }
-        if run.reclaimed || (run.earn && run.shares == 0) {
+        if run.reclaimed {
             return Err(Error::NothingToReclaim);
         }
         let amount = if run.earn {
-            // The most that burns no more than the run's shares: the pool
-            // rounds the value down here and the burned shares up.
-            let (index, rate) = Self::pool_reserve(&env, &run.token);
-            let value =
-                run.shares.checked_mul(rate).ok_or(Error::InvalidAmount)? / BLEND_RATE_SCALE;
-            Self::withdraw(&env, &mut run, index, value)?
+            Self::withdraw(&env, &mut run, None)?
         } else {
             run.total
                 .checked_sub(run.claimed)
@@ -616,10 +609,16 @@ impl Payroll {
             .ok_or(Error::InsufficientShares)
     }
 
-    /// Withdraw `amount` from the pool and charge the shares it burned to
-    /// `run`. The pool only knows the contract's total position, so both checks
-    /// are what keeps a run off other runs' shares and off idle balance.
-    fn withdraw(env: &Env, run: &mut Run, index: u32, amount: i128) -> Result<i128, Error> {
+    /// Withdraw a claim or redeem all the run's shares for reclaim. Blend
+    /// only sees our aggregate position, so check both the shares it burned
+    /// and the tokens received before spending any of the contract balance.
+    fn withdraw(env: &Env, run: &mut Run, claim: Option<i128>) -> Result<i128, Error> {
+        let (index, rate) = Self::pool_reserve(env, &run.token);
+        let value = run.shares.checked_mul(rate).ok_or(Error::InvalidAmount)? / BLEND_RATE_SCALE;
+        let amount = claim.unwrap_or(value);
+        if amount > value {
+            return Err(Error::InsufficientShares);
+        }
         if amount <= 0 {
             return Err(Error::NothingToReclaim);
         }
@@ -628,14 +627,24 @@ impl Payroll {
         let shares = |positions: BlendPositions| positions.supply.get(index).unwrap_or(0);
         let shares_before = shares(Self::pool(env).get_positions(&this));
         let balance_before = token.balance(&this);
-        let positions = Self::pool_submit(env, &run.token, amount, BLEND_WITHDRAW);
+        // Below one stroop per share a whole-stroop withdrawal can leave
+        // fractional dust. Only the last run can use Blend's full-position
+        // cap, which burns every share and pays its rounded-down value.
+        let request = if claim.is_none() && rate < BLEND_RATE_SCALE && shares_before == run.shares {
+            amount.saturating_add(1)
+        } else {
+            amount
+        };
+        let positions = Self::pool_submit(env, &run.token, request, BLEND_WITHDRAW);
         let burned = shares_before.saturating_sub(shares(positions));
-        // The pool pays less than asked when the whole position is too small.
         let received = token.balance(&this).saturating_sub(balance_before);
         if burned <= 0 || burned > run.shares || received < amount {
             return Err(Error::InsufficientShares);
         }
         run.shares = run.shares.saturating_sub(burned);
+        if claim.is_none() && run.shares != 0 {
+            return Err(Error::IncompleteReclaim);
+        }
         Ok(received)
     }
 

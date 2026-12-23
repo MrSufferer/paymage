@@ -380,7 +380,7 @@ fn e2e_pool_loss_never_spends_other_shares_or_idle_balance() {
     let covered = world.claim_proof(&second, b, 0, &payout);
     assert_eq!(world.submit(b, &covered, &payout), Ok(()));
     assert_eq!(token.balance(&recipient), 100);
-    check_loss(50); // Blend caps the withdrawal at 50, despite 100 idle.
+    check_loss(50); // Only 50 withdrawable, despite 100 idle.
 
     world.env.ledger().set_timestamp(EXPIRES);
     let before = token.balance(&first.address);
@@ -390,6 +390,36 @@ fn e2e_pool_loss_never_spends_other_shares_or_idle_balance() {
     assert_eq!(token.balance(payroll), 100);
     world.client.reclaim(&idle);
     assert_eq!(token.balance(&first.address), before + 150);
+}
+
+#[test]
+#[ignore]
+fn e2e_reclaim_after_fractional_share_loss() {
+    let world = World::new();
+    let employer = world.employer(9, &[(101, 0)]);
+    let token = TokenClient::new(&world.env, &employer.token);
+    world.env.set_auths(&[]);
+    world.pool.set_rate(&employer.token, &SCALE);
+    let first = world.fund_run(&employer, true);
+    world.pool.set_rate(&employer.token, &(SCALE / 2));
+    let second = world.fund_run(&employer, true);
+    world.env.ledger().set_timestamp(EXPIRES);
+    let before = token.balance(&employer.address);
+
+    // 50 stroops burns 100 shares, 51 burns 102. Neither can settle 101
+    // while the pool also holds shares for another run.
+    assert_eq!(
+        world.client.try_reclaim(&first),
+        Err(Ok(Error::IncompleteReclaim))
+    );
+    assert!(!world.client.get_run(&first).reclaimed);
+    assert_eq!(world.shares(), 303);
+    assert_eq!(token.balance(&employer.address), before);
+    world.client.reclaim(&second);
+    assert_eq!(world.shares(), 101);
+    world.client.reclaim(&first);
+    assert_eq!(world.shares(), 0);
+    assert_eq!(token.balance(&employer.address), before + 101 + 50);
 }
 
 #[test]
