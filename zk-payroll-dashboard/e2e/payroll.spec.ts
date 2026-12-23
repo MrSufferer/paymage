@@ -238,6 +238,68 @@ test("rejected signature, retry and unknown funding result recovered on reload",
   await expect(page.getByText("Ready")).toBeVisible();
 });
 
+test("failed funding clears the journal and keeps the form ready for retry", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  ledger.failFunding = true;
+  await start(page, ledger);
+  await sign(page, "Prove and fund");
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "Funding transaction failed",
+  );
+  await expect(page.getByText(/Awaiting funding/)).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      (key) => localStorage.getItem(key) === null,
+      "paymage:fund:" + contract + ":" + ledger.id,
+    ),
+  ).toBe(true);
+  await expect(page.getByLabel("Salary")).toHaveValue("10");
+  ledger.failFunding = false;
+  await sign(page, "Prove and fund");
+  await expect(page.getByText("Open payslip")).toBeVisible();
+  expect(ledger.transactions.size).toBe(2);
+});
+
+test("expired funding needs a confirmed missing run and restores the saved form", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  ledger.dropFunding = true;
+  await start(page, ledger);
+  await page.getByLabel(/Earn yield/).check();
+  await page.getByLabel("Unlock tranches").fill("2");
+  await sign(page, "Prove and fund");
+  const remove = page.getByText("Remove expired entry and restore form");
+  const alert = page.locator("main [role=alert]");
+  await expect(alert).toContainText("unknown");
+  await expect(remove).toHaveCount(0);
+  expect(ledger.maxTime).toBeGreaterThan(ledger.latestLedgerCloseTime);
+  ledger.latestLedgerCloseTime = ledger.maxTime + 1;
+  ledger.readUnavailable = true;
+  await page.reload();
+  await expect(alert).toContainText("unknown");
+  await expect(remove).toHaveCount(0);
+  ledger.readUnavailable = false;
+  await page.getByText("Check run").click();
+  await expect(remove).toBeVisible();
+  ledger.readUnavailable = true;
+  await remove.click();
+  await expect(alert).toContainText("unknown");
+  await expect(page.getByText(/Awaiting funding/)).toBeVisible();
+  ledger.readUnavailable = false;
+  await page.getByText("Check run").click();
+  await remove.click();
+  await expect(page.getByLabel("Salary")).toHaveValue("10");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Alex");
+  await expect(page.getByLabel("Pay code")).toHaveValue(/^pm1/);
+  await expect(page.getByLabel("Unlock tranches")).toHaveValue("2");
+  await expect(page.getByLabel(/Earn yield/)).toBeChecked();
+  await expect(page.getByText("Check run")).toHaveCount(0);
+  expect(ledger.transactions.size).toBe(0);
+});
+
 test("Add myself creates a pay code and RunExists opens the matching run without signing again", async ({
   page,
 }) => {

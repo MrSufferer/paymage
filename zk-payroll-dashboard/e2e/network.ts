@@ -40,7 +40,11 @@ function fields(values: Record<string, xdr.ScVal>) {
   );
 }
 
-function confirmed(envelopeXdr: string, returnValue: xdr.ScVal) {
+function confirmed(
+  envelopeXdr: string,
+  returnValue: xdr.ScVal,
+  failed = false,
+) {
   const metaV3 = new xdr.TransactionMetaV3({
     ext: xdr.ExtensionPoint.fromXDR(Buffer.alloc(4)),
     txChangesBefore: [],
@@ -58,11 +62,13 @@ function confirmed(envelopeXdr: string, returnValue: xdr.ScVal) {
   );
   const result = new xdr.TransactionResult({
     feeCharged: xdr.Int64.fromString("1000"),
-    result: xdr.TransactionResultResult.txSuccess([]),
+    result: failed
+      ? xdr.TransactionResultResult.txFailed([])
+      : xdr.TransactionResultResult.txSuccess([]),
     ext: xdr.TransactionResultExt.fromXDR(Buffer.alloc(4)),
   });
   return {
-    status: "SUCCESS",
+    status: failed ? "FAILED" : "SUCCESS",
     envelopeXdr,
     resultMetaXdr: meta.toXDR("base64"),
     resultXdr: result.toXDR("base64"),
@@ -87,6 +93,11 @@ export class Ledger {
   fundingPage?: Promise<void>;
   spent = new Set<bigint>();
   lost = false;
+  failFunding = false;
+  dropFunding = false;
+  readUnavailable = false;
+  latestLedgerCloseTime = Math.floor(Date.now() / 1000);
+  maxTime = 0;
   swaps = 0;
   polls = 0;
   expired = false;
@@ -243,10 +254,13 @@ export class Ledger {
         return respond({ events, cursor: eventCursor(end - 1, 0xffffffff) });
       }
       if (method === "getTransaction") {
-        expect(this.lost).toBe(false);
-        return respond(
-          this.transactions.get(params.hash) ?? { status: "NOT_FOUND" },
-        );
+        if (this.lost) expect(this.reads).toBeGreaterThan(0);
+        return respond({
+          latestLedger,
+          latestLedgerCloseTime: this.latestLedgerCloseTime,
+          status: "NOT_FOUND",
+          ...this.transactions.get(params.hash),
+        });
       }
       const envelope = params.transaction;
       const tx = new Transaction(envelope, Networks.TESTNET);
@@ -286,8 +300,13 @@ export class Ledger {
           break;
         case "get_run":
           this.reads++;
+          if (this.readUnavailable)
+            return respond({ latestLedger, error: "RPC unavailable" });
           if (!this.run.total || this.reads <= this.missingReads)
-            return respond({ error: "HostError: Error(Contract, #5)" });
+            return respond({
+              latestLedger,
+              error: "HostError: Error(Contract, #5)",
+            });
 
           value = fields(
             this.expired ? { ...this.run, expires_at: u64(1n) } : this.run,
@@ -307,7 +326,7 @@ export class Ledger {
       }
       if (method === "simulateTransaction")
         return respond({
-          latestLedger: 500,
+          latestLedger,
           minResourceFee: "100",
           transactionData: new SorobanDataBuilder().build().toXDR("base64"),
           results: [{ xdr: base64(value), auth: [] }],
@@ -327,7 +346,9 @@ export class Ledger {
         ]);
       }
       if (fn === "fund") {
-        this.recordFund(args, hash);
+        this.maxTime = Number(tx.timeBounds?.maxTime);
+        if (this.dropFunding) return route.abort();
+        if (!this.failFunding) this.recordFund(args, hash);
       }
       if (fn === "claim") {
         const [run, , nullifier, amount, , payout] = args;
@@ -357,7 +378,10 @@ export class Ledger {
         });
       }
       if (fn === "reclaim") this.run.reclaimed = bool(true);
-      this.transactions.set(hash, confirmed(envelope, value));
+      this.transactions.set(
+        hash,
+        confirmed(envelope, value, fn === "fund" && this.failFunding),
+      );
       if (this.lost) {
         return route.abort();
       }

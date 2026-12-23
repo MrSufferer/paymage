@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Explorer, RunNumber } from "@/components/explorer";
 import { Plus, Trash2, ArrowRight, LockKeyhole } from "lucide-react";
 import { xdr } from "@stellar/stellar-sdk";
@@ -35,6 +35,7 @@ import {
   u256,
 } from "@/lib/chain";
 import { tokens, account } from "@/lib/wallet";
+import { TransactionFailed } from "@/lib/stellar/transactions";
 import {
   checkFunding,
   createEntry,
@@ -42,9 +43,12 @@ import {
   entries,
   save,
   type Entry,
+  type FundingForm,
 } from "@/lib/journal";
 
 const blank = { name: "", code: "", salary: "" };
+const failedMessage =
+  "Funding transaction failed. Review the form and try again.";
 function preview(people: (typeof blank)[], token: Token, count: number) {
   try {
     const salaries = people.map((p) => parseAmount(p.salary, token));
@@ -70,29 +74,57 @@ export default function Pay() {
   const [error, setError] = useState("");
   const hydrated = useHydrated();
   const [saved, setSaved] = useState<Entry[]>();
+  const [expired, setExpired] = useState<string[]>([]);
+  const [retry, setRetry] = useState<FundingForm>();
   const [myCode, setMyCode] = useState("");
   const plan = preview(people, token, Number(count));
 
   const deposit = plan.total + (earn ? earnBuffer : 0n);
 
-  async function check(entry: Entry) {
+  function restoreForm(form: FundingForm) {
+    setPeople(form.people);
+    setToken(form.token);
+    setCount(form.count);
+    setInterval(form.interval);
+    setDays(form.days);
+    setExpiry(form.expiry);
+    setEarn(form.earn);
+    setMyCode(form.myCode);
+    setRetry(undefined);
     setError("");
-    try {
-      await checkFunding(entry);
-      setSaved(entries());
-      refresh();
-    } catch (e) {
-      setError(message(e));
-    }
   }
+
+  const check = useCallback(
+    (entry: Entry, removeExpired = false) =>
+      checkFunding(entry)
+        .then((status) => {
+          if (status === "funded") return true;
+          if (status === "failed") {
+            discard(entry);
+            setRetry(entry.pending?.form);
+            setError(failedMessage);
+          } else if (removeExpired) {
+            discard(entry);
+            if (entry.pending?.form) restoreForm(entry.pending.form);
+          } else {
+            setExpired((ids) =>
+              ids.includes(entry.run) ? ids : [...ids, entry.run],
+            );
+          }
+          return false;
+        })
+        .catch((e) => {
+          setExpired((ids) => ids.filter((id) => id !== entry.run));
+          setError(message(e));
+          return false;
+        })
+        .finally(() => setSaved(entries())),
+    [],
+  );
+
   useEffect(() => {
-    for (const entry of entries())
-      if (entry.pending) {
-        checkFunding(entry)
-          .then(() => setSaved(entries()))
-          .catch((e) => setError(message(e)));
-      }
-  }, []);
+    for (const entry of entries()) if (entry.pending) void check(entry);
+  }, [check]);
 
   async function addMyself() {
     setBusy("Getting your pay code…");
@@ -117,6 +149,7 @@ export default function Pay() {
 
   async function fund() {
     setError("");
+    setRetry(undefined);
     if (!wallet)
       return setError("Choose Freighter or use a test wallet first.");
     if ("error" in plan) return setError(plan.error!);
@@ -151,12 +184,9 @@ export default function Pay() {
         id,
         wallet.address,
         inputs.notesRoot,
-        people.map((p) => p.name),
+        { people, token, count, interval, days, expiry, earn, myCode },
         drafts,
       );
-      entry.slips.forEach((slip, i) => {
-        if (myCode && people[i].code === myCode) slip.mine = true;
-      });
       setBusy("Proving in your browser…");
       const proof = await prove("Fund", inputs);
       setBusy("Waiting for signature and confirmation…");
@@ -184,12 +214,16 @@ export default function Pay() {
             " Expires " +
             date(expires) +
             ".",
-          (hash) => {
-            save({ ...entry, hash });
-            pending = { ...entry, hash };
+          (hash, maxTime) => {
+            pending = {
+              ...entry,
+              hash,
+              pending: { ...entry.pending, maxTime },
+            };
+            save(pending);
           },
           () => {
-            discard(entry);
+            if (pending) discard(pending);
             pending = undefined;
           },
         );
@@ -200,7 +234,11 @@ export default function Pay() {
           pending = entry;
         }
         if (!pending) throw error;
-        await checkFunding(pending);
+        if (error instanceof TransactionFailed) {
+          discard(pending);
+          throw Error(failedMessage);
+        }
+        if (!(await check(pending))) return;
       }
       setPeople([blank]);
       refresh();
@@ -214,14 +252,35 @@ export default function Pay() {
   return (
     <>
       <h1>Pay a team</h1>
+      {retry && (
+        <button disabled={!!busy} onClick={() => restoreForm(retry)}>
+          Restore failed payroll
+        </button>
+      )}
       {(saved ?? (hydrated ? entries() : [])).map((entry) => (
         <section className="panel saved" key={entry.run}>
           {entry.pending ? (
             <>
               <div className="actions">
-                Awaiting funding · <RunNumber id={entry.run} />
+                {expired.includes(entry.run)
+                  ? "Funding expired"
+                  : "Awaiting funding"}{" "}
+                · <RunNumber id={entry.run} />
               </div>
-              <button onClick={() => check(entry)}>Check run</button>
+              <button
+                disabled={!!busy}
+                onClick={async () => {
+                  setError("");
+                  if (await check(entry)) refresh();
+                }}
+              >
+                Check run
+              </button>
+              {expired.includes(entry.run) && (
+                <button disabled={!!busy} onClick={() => check(entry, true)}>
+                  Remove expired entry and restore form
+                </button>
+              )}
             </>
           ) : (
             <>

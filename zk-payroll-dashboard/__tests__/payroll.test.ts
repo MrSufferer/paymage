@@ -57,10 +57,21 @@ test("the pre-signature journal holds final links through the u64 boundary", () 
     max,
     "employer",
     inputs.notesRoot,
-    ["Name"],
+    {
+      people: [{ name: "Name", code: "code", salary: "0.00001" }],
+      token: "USDC",
+      count: "1",
+      interval: "1",
+      days: false,
+      expiry: "31",
+      earn: false,
+      myCode: "code",
+    },
     drafts,
   );
   expect(entry.run).toBe("18446744073709551615");
+  expect(entry.pending.form.people[0].salary).toBe("0.00001");
+  expect(entry.slips[0].mine).toBe(true);
   const slip = parseSlip(entry.slips[0].data, contract);
   expect(slip.run).toBe(max);
   expect(() =>

@@ -39,7 +39,7 @@ export async function waitForSorobanTransaction(
       return result;
     }
 
-    if (result.status !== "NOT_FOUND") {
+    if (result.status === "FAILED") {
       throw new TransactionFailed(
         `Transaction ${hash} failed with status ${result.status}`,
       );
@@ -63,7 +63,7 @@ export async function submitAndConfirmSorobanTransaction<TTransaction>(
   const submitResult = await server.sendTransaction(transaction);
 
   if (submitResult.status === "ERROR") {
-    throw new TransactionFailed(
+    throw new Error(
       "Transaction rejected by Stellar. Refresh the balance and try again.",
     );
   }

@@ -89,10 +89,26 @@ function operation(method: string, args: xdr.ScVal[]) {
   return new Contract(contract).call(method, ...args);
 }
 
+export class RunMissing extends Error {
+  constructor(readonly ledger: number) {
+    super("Run not found on Stellar testnet.");
+  }
+}
+
+export function fundingTransaction(hash: string) {
+  return server.getTransaction(hash);
+}
+
 export async function read(method: string, ...args: xdr.ScVal[]) {
   const source = new Account(Keypair.random().publicKey(), "0");
   const tx = builder(source).addOperation(operation(method, args)).build();
   const sim = await server.simulateTransaction(tx);
+  if (
+    method === "get_run" &&
+    rpc.Api.isSimulationError(sim) &&
+    /RunNotFound|Error\(Contract, #5\)/.test(sim.error)
+  )
+    throw new RunMissing(sim.latestLedger);
   if (!rpc.Api.isSimulationSuccess(sim) || !sim.result)
     throw Error(
       "Could not read " + method + " on testnet. Check the run and try again.",
@@ -126,7 +142,7 @@ export async function submit(
   method: string,
   args: xdr.ScVal[],
   summary: string,
-  beforeSign?: (hash: string) => void,
+  beforeSign?: (hash: string, maxTime?: string) => void,
   onRejected?: () => void,
 ) {
   const { source } = await account(wallet.address);
@@ -143,7 +159,7 @@ export async function submit(
     );
   });
   const hash = transactionHash(prepared);
-  beforeSign?.(hash);
+  beforeSign?.(hash, prepared.timeBounds?.maxTime);
   const signed = await wallet.sign(prepared, summary).catch((error) => {
     onRejected?.();
     throw error;
