@@ -140,8 +140,8 @@ pub fn scval_to_bool(val: &xdr::ScVal) -> Result<bool, Error> {
 #[derive(Debug)]
 pub struct ParsedContractEvent {
     // Unique identifier for this event, based on the TOID format.
-    // It combines a 19-character TOID and a 10-character, zero-padded event index, separated by a
-    // hyphen.
+    // It combines a 19-character TOID and a 10-character, zero-padded event
+    // index, separated by a hyphen.
     pub id: String,
     // Sequence number of the ledger in which this event was emitted
     pub ledger: u32,

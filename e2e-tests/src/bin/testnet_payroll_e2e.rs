@@ -6,13 +6,13 @@
 //!   cargo run -p e2e-tests --bin testnet_payroll_e2e
 //! ```
 //!
-//! `PAYROLL_EARN=true` supplies the run plus 1,000 extra stroops to Blend (default false).
-//! `PAYROLL_PAYOUT=stellar` (default) pays `STELLAR_RECIPIENT` or the source.
-//! `PAYROLL_PAYOUT=cctp` requires `CCTP_RECIPIENT` (20 or 32 bytes of hex)
-//! and uses `CCTP_DOMAIN` (default 6). The claim initiates a burn on Stellar.
-//! `STELLAR_NETWORK` defaults to testnet, `PAYROLL_TOKEN` to testnet XLM
-//! for Stellar or Circle USDC for CCTP. Earning with CCTP requires a pool
-//! that lists Circle's token. Blend TestnetV2 lists a different USDC.
+//! `PAYROLL_EARN=true` supplies the run plus 1,000 extra stroops to Blend
+//! (default false). `PAYROLL_PAYOUT=stellar` (default) pays `STELLAR_RECIPIENT`
+//! or the source. `PAYROLL_PAYOUT=cctp` requires `CCTP_RECIPIENT` (20 or 32
+//! bytes of hex) and uses `CCTP_DOMAIN` (default 6). The claim initiates a burn
+//! on Stellar. `STELLAR_NETWORK` defaults to testnet, `PAYROLL_TOKEN` to
+//! testnet XLM for Stellar or Circle USDC for CCTP. Earning with CCTP requires
+//! a pool that lists Circle's token. Blend TestnetV2 lists a different USDC.
 
 use anyhow::{Context, Result, anyhow, bail};
 use num_bigint::BigUint;

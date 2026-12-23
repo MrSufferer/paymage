@@ -102,8 +102,8 @@ pub trait BlendPoolInterface {
         requests: Vec<BlendRequest>,
     ) -> BlendPositions;
     fn get_positions(env: Env, address: Address) -> BlendPositions;
-    /// Blend's `Reserve` struct, read by field name so only the fields used here
-    /// are fixed.
+    /// Blend's `Reserve` struct, read by field name so only the fields used
+    /// here are fixed.
     fn get_reserve(env: Env, asset: Address) -> Map<Symbol, Val>;
 }
 

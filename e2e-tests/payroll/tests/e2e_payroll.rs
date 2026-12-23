@@ -589,7 +589,8 @@ fn e2e_rejected_claims_and_reclaim() {
         )
     };
 
-    // A run funded with less than its notes would be overdrawn: no proof for it.
+    // A run funded with less than its notes would be overdrawn: no proof for
+    // it.
     assert_eq!(fund(total - 1), Err(Ok(Error::ProofVerificationFailed)));
     let first = world.fund(&employer);
     assert_eq!(fund(total), Err(Ok(Error::RunExists)));

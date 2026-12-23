@@ -312,9 +312,10 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
 
             ProverWorkerResponse::Disclosure(receipt)
         }
-        // TODO: Consider extracting disclosure proof verification into a separate
-        // interface/crate. Verification is initiated by a receipt holder outside
-        // the app, while proving is app-initiated, so the responsibilities differ.
+        // TODO: Consider extracting disclosure proof verification into a
+        // separate interface/crate. Verification is initiated by a receipt
+        // holder outside the app, while proving is app-initiated, so the
+        // responsibilities differ.
         ProverWorkerRequest::VerifyDisclosureProof(receipt, expected_vk_hash) => {
             log::debug!("[{WORKER_NAME}] verify disclosure proof");
 
