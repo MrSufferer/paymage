@@ -9,14 +9,18 @@
 //!
 //! If the verifiers were built before the keys existed, run it a second time.
 
+mod mocks;
+
 use contract_types::Groth16Proof;
-use payroll::{Error, MIN_RUN_DURATION, Payout, Payroll, PayrollClient};
+use mocks::{Burn, INDEX, Messenger, Pool, PoolClient, SCALE};
+use payroll::{CctpPayout, Error, MIN_RUN_DURATION, Payout, Payroll, PayrollClient};
 use payroll_e2e::{Circuit, NOTES, Note, Proof, claim_inputs, fund_inputs};
 use soroban_sdk::{
-    Address, Bytes, BytesN, Env, U256,
+    Address, Bytes, BytesN, Env, Event as _, IntoVal, U256,
     crypto::bn254::{Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
-    testutils::{Address as _, Ledger as _},
+    testutils::{Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
+    xdr::{ContractEventBody, ScVal},
 };
 use std::time::Instant;
 use zkhash::fields::bn256::FpBN256 as Scalar;
@@ -27,6 +31,8 @@ const EXPIRES: u64 = NOW + MIN_RUN_DURATION;
 struct World<'a> {
     env: Env,
     client: PayrollClient<'a>,
+    messenger: Address,
+    pool: PoolClient<'a>,
     fund: Circuit,
     claim: Circuit,
 }
@@ -44,16 +50,19 @@ impl World<'_> {
         let env = Env::default();
         env.mock_all_auths();
         env.ledger().set_timestamp(NOW);
+        env.ledger().set_sequence_number(12345);
 
         let fund_verifier = env.register(payroll_fund_verifier::CircomGroth16Verifier, ());
         let claim_verifier = env.register(payroll_claim_verifier::CircomGroth16Verifier, ());
+        let messenger = env.register(Messenger, ());
+        let pool = PoolClient::new(&env, &env.register(Pool, ()));
         let contract = env.register(
             Payroll,
             (
                 fund_verifier,
                 claim_verifier,
-                Address::generate(&env),
-                Address::generate(&env),
+                messenger.clone(),
+                pool.address.clone(),
             ),
         );
         let client = PayrollClient::new(&env, &contract);
@@ -61,6 +70,8 @@ impl World<'_> {
         World {
             env,
             client,
+            messenger,
+            pool,
             fund: Circuit::fund().expect("fund circuit"),
             claim: Circuit::claim().expect("claim circuit"),
         }
@@ -128,16 +139,31 @@ impl World<'_> {
     }
 
     fn fund(&self, employer: &Employer) -> u64 {
+        self.fund_run(employer, false)
+    }
+
+    fn fund_run(&self, employer: &Employer, earn: bool) -> u64 {
         let (proof, root, total) = self.fund_proof(employer);
-        self.client.fund(
-            &employer.address,
-            &employer.token,
-            &proof,
-            &root,
-            &total,
-            &EXPIRES,
-            &false,
-        )
+        let from = &employer.address;
+        let token = &employer.token;
+        // Only sign for the employer. Blend's nested transfer must be
+        // authorized by payroll itself, even in tests.
+        self.client
+            .mock_auths(&[MockAuth {
+                address: from,
+                invoke: &MockAuthInvoke {
+                    contract: &self.client.address,
+                    fn_name: "fund",
+                    args: (from, token, &proof, &root, total, EXPIRES, earn).into_val(&self.env),
+                    sub_invokes: &[MockAuthInvoke {
+                        contract: token,
+                        fn_name: "transfer",
+                        args: (from, &self.client.address, total).into_val(&self.env),
+                        sub_invokes: &[],
+                    }],
+                },
+            }])
+            .fund(from, token, &proof, &root, &total, &EXPIRES, &earn)
     }
 
     /// A claim proof for note `index` of `employer`'s run `run_id`, paying
@@ -205,6 +231,27 @@ impl World<'_> {
     fn instructions(&self) -> i64 {
         self.env.cost_estimate().resources().instructions
     }
+
+    fn report_claim(&self, earn: bool, path: &str) {
+        let usage = self.env.cost_estimate().resources();
+        println!(
+            "claim earn={earn} {path}: {} instructions, {} memory reads, {} disk reads, {} writes, {} events ({} bytes)",
+            usage.instructions,
+            usage.memory_read_entries,
+            usage.disk_read_entries,
+            usage.write_entries,
+            self.env.events().all().events().len(),
+            usage.contract_events_size_bytes,
+        );
+    }
+
+    fn shares(&self) -> i128 {
+        self.pool
+            .get_positions(&self.client.address)
+            .supply
+            .get(INDEX)
+            .unwrap_or(0)
+    }
 }
 
 struct Claim {
@@ -213,6 +260,182 @@ struct Claim {
     amount: i128,
     unlock_at: u64,
     proving_millis: u128,
+}
+
+#[test]
+#[ignore]
+fn e2e_stellar_and_cctp_for_one_employee() {
+    let world = World::new();
+    let env = &world.env;
+    let mut employer = world.employer(5, &[(100, 0), (200, 0)]);
+    employer.secrets[1] = employer.secrets[0];
+    employer.notes[1].owner_pk = employer.notes[0].owner_pk;
+    let token = TokenClient::new(env, &employer.token);
+    world.pool.set_rate(&employer.token, &SCALE);
+    let payroll = &world.client.address;
+    let messenger = &world.messenger;
+    let cctp = |domain, byte| {
+        Payout::Cctp(CctpPayout {
+            domain,
+            recipient: BytesN::from_array(env, &[byte; 32]),
+        })
+    };
+    let payout = cctp(6, 42);
+    env.set_auths(&[]);
+
+    for earn in [false, true] {
+        let run = world.fund_run(&employer, earn);
+        println!("fund earn={earn}: {} instructions", world.instructions());
+        let (recipient, stellar) = world.recipient();
+        let first = world.claim_proof(&employer, run, 0, &stellar);
+        assert_eq!(world.submit(run, &first, &stellar), Ok(()));
+        world.report_claim(earn, "Stellar");
+        assert_eq!(token.balance(&recipient), 100);
+
+        let second = world.claim_proof(&employer, run, 1, &payout);
+        for swapped in [cctp(7, 42), cctp(6, 43), stellar] {
+            assert_eq!(
+                world.submit(run, &second, &swapped),
+                Err(Ok(Error::ProofVerificationFailed))
+            );
+        }
+        assert_eq!(world.submit(run, &second, &payout), Ok(()));
+        world.report_claim(earn, "CCTP");
+        let events = env.events().all();
+        let expected = Burn {
+            caller: payroll.clone(),
+            amount: 200,
+            destination_domain: 6,
+            mint_recipient: BytesN::from_array(env, &[42; 32]),
+            burn_token: employer.token.clone(),
+            destination_caller: BytesN::from_array(env, &[0; 32]),
+            max_fee: 0,
+            min_finality_threshold: 2000,
+        };
+        assert_eq!(
+            events.filter_by_contract(messenger),
+            [expected.to_xdr(env, messenger)]
+        );
+        // The SAC's approval data contains [amount, last valid ledger].
+        let approvals = events.filter_by_contract(&employer.token);
+        let approval = approvals
+            .events()
+            .iter()
+            .find(|event| {
+                let ContractEventBody::V0(body) = &event.body;
+                body.topics.first() == Some(&ScVal::Symbol("approve".try_into().expect("symbol")))
+            })
+            .expect("approval event");
+        let ContractEventBody::V0(body) = &approval.body;
+        let ScVal::Vec(Some(data)) = &body.data else {
+            panic!("approval data")
+        };
+        assert_eq!(
+            data.as_slice(),
+            &[ScVal::from(200_i128), ScVal::U32(env.ledger().sequence())]
+        );
+        assert_eq!(token.allowance(payroll, messenger), 0);
+        assert_eq!(token.balance(payroll), 0);
+        assert_eq!(token.balance(messenger), 0);
+        assert_eq!(token.balance(&world.pool.address), 0);
+        assert_eq!(world.client.get_run(&run).claimed, 300);
+        assert_eq!(world.shares(), 0);
+    }
+}
+
+#[test]
+#[ignore]
+fn e2e_pool_loss_never_spends_other_shares_or_idle_balance() {
+    let world = World::new();
+    let first = world.employer(6, &[(100, 0)]);
+    let mut second = world.employer(7, &[(100, 0)]);
+    second.token = first.token.clone();
+    let token = TokenClient::new(&world.env, &first.token);
+    let payroll = &world.client.address;
+    StellarAssetClient::new(&world.env, &first.token).mint(&second.address, &100);
+    world.env.set_auths(&[]);
+    world.pool.set_rate(&first.token, &(2 * SCALE));
+    let a = world.fund_run(&first, true);
+    world.pool.set_rate(&first.token, &SCALE);
+    let b = world.fund_run(&second, true);
+    let idle = world.fund(&first);
+    assert_eq!(world.client.get_run(&a).shares, 50);
+    assert_eq!(world.client.get_run(&b).shares, 100);
+    let (recipient, payout) = world.recipient();
+    let claim = world.claim_proof(&first, a, 0, &payout);
+    let check_loss = |held| {
+        assert_eq!(
+            world.submit(a, &claim, &payout),
+            Err(Ok(Error::InsufficientShares))
+        );
+        assert_eq!(world.shares(), held);
+        assert_eq!(world.client.get_run(&a).shares, 50);
+        assert_eq!(world.client.get_run(&a).claimed, 0);
+        assert!(!world.client.is_spent(&a, &claim.nullifier));
+        assert_eq!(token.balance(payroll), 100);
+        assert_eq!(world.client.get_run(&idle).claimed, 0);
+    };
+    check_loss(150); // The pool would burn 50 shares belonging to b.
+    assert_eq!(world.client.get_run(&b).shares, 100);
+    let covered = world.claim_proof(&second, b, 0, &payout);
+    assert_eq!(world.submit(b, &covered, &payout), Ok(()));
+    assert_eq!(token.balance(&recipient), 100);
+    check_loss(50); // Blend caps the withdrawal at 50, despite 100 idle.
+
+    world.env.ledger().set_timestamp(EXPIRES);
+    let before = token.balance(&first.address);
+    world.client.reclaim(&a);
+    assert_eq!(token.balance(&first.address), before + 50);
+    assert_eq!(world.shares(), 0);
+    assert_eq!(token.balance(payroll), 100);
+    world.client.reclaim(&idle);
+    assert_eq!(token.balance(&first.address), before + 150);
+}
+
+#[test]
+#[ignore]
+fn e2e_rounding_retry_and_interest_after_full_claim() {
+    let world = World::new();
+    let employer = world.employer(8, &[(50, 0), (50, 0)]);
+    let token = TokenClient::new(&world.env, &employer.token);
+    StellarAssetClient::new(&world.env, &employer.token).mint(&world.pool.address, &100);
+    world.env.set_auths(&[]);
+    world.pool.set_rate(&employer.token, &(3 * SCALE / 2));
+    let run = world.fund_run(&employer, true);
+    let other = world.fund_run(&employer, true);
+    assert_eq!(world.client.get_run(&run).shares, 66);
+    assert_eq!(world.shares(), 132);
+    let (_, payout) = world.recipient();
+    let first = world.claim_proof(&employer, run, 0, &payout);
+    assert_eq!(world.submit(run, &first, &payout), Ok(()));
+    // 50 / 1.5 rounds up to 34 shares, leaving 32.
+    assert_eq!(world.client.get_run(&run).shares, 32);
+    let second = world.claim_proof(&employer, run, 1, &payout);
+    assert_eq!(
+        world.submit(run, &second, &payout),
+        Err(Ok(Error::InsufficientShares))
+    );
+    assert_eq!(world.shares(), 98);
+    world.pool.set_rate(&employer.token, &(2 * SCALE));
+    assert_eq!(world.submit(run, &second, &payout), Ok(()));
+    assert_eq!(world.client.get_run(&run).shares, 7);
+    world.env.ledger().set_timestamp(EXPIRES);
+    let before = token.balance(&employer.address);
+    world.client.reclaim(&run);
+    let reclaimed = world.client.get_run(&run);
+    assert!(reclaimed.reclaimed);
+    assert_eq!(reclaimed.claimed, 100);
+    assert_eq!(reclaimed.shares, 0);
+    assert_eq!(token.balance(&employer.address), before + 14);
+    assert_eq!(
+        world.client.try_reclaim(&run),
+        Err(Ok(Error::NothingToReclaim))
+    );
+    assert_eq!(world.shares(), 66);
+    assert_eq!(world.client.get_run(&other).shares, 66);
+    world.client.reclaim(&other);
+    assert_eq!(token.balance(&employer.address), before + 14 + 132);
+    assert_eq!(world.shares(), 0);
 }
 
 #[test]
