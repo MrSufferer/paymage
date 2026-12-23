@@ -256,6 +256,18 @@ fn fund_rejects_bad_arguments() {
         );
     }
     assert_eq!(
+        s.client.try_fund(
+            &s.employer,
+            &s.token,
+            &s.proof(true),
+            &s.field(7),
+            &i128::MAX,
+            &EXPIRES,
+            &true,
+        ),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(
         fund(s.proof(true), s.modulus(), 100, EXPIRES),
         Err(Ok(Error::NonCanonicalInput))
     );

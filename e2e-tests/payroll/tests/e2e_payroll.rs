@@ -158,6 +158,7 @@ impl World<'_> {
         let (proof, root, total) = self.fund_proof(employer);
         let from = &employer.address;
         let token = &employer.token;
+        let deposit = if earn { total + 1_000 } else { total };
         // Only sign for the employer. Blend's nested transfer must be
         // authorized by payroll itself, even in tests.
         self.client
@@ -170,7 +171,7 @@ impl World<'_> {
                     sub_invokes: &[MockAuthInvoke {
                         contract: token,
                         fn_name: "transfer",
-                        args: (from, &self.client.address, total).into_val(&self.env),
+                        args: (from, &self.client.address, deposit).into_val(&self.env),
                         sub_invokes: &[],
                     }],
                 },
@@ -266,6 +267,7 @@ impl World<'_> {
     }
 }
 
+#[derive(Clone)]
 struct Claim {
     proof: Groth16Proof,
     nullifier: U256,
@@ -349,9 +351,10 @@ fn e2e_stellar_and_cctp_for_one_employee() {
         assert_eq!(token.allowance(payroll, messenger), 0);
         assert_eq!(token.balance(payroll), 0);
         assert_eq!(token.balance(messenger), 0);
-        assert_eq!(token.balance(&world.pool.address), 0);
+        let remaining = if earn { 1_000 } else { 0 };
+        assert_eq!(token.balance(&world.pool.address), remaining);
         assert_eq!(world.client.get_run(&run).claimed, 300);
-        assert_eq!(world.shares(), 0);
+        assert_eq!(world.shares(), remaining);
     }
 }
 
@@ -359,20 +362,20 @@ fn e2e_stellar_and_cctp_for_one_employee() {
 #[ignore]
 fn e2e_pool_loss_never_spends_other_shares_or_idle_balance() {
     let world = World::new();
-    let first = world.employer(6, &[(100, 0)]);
-    let mut second = world.employer(7, &[(100, 0)]);
+    let first = world.employer(6, &[(4_000, 0)]);
+    let mut second = world.employer(7, &[(2_000, 0)]);
     second.token = first.token.clone();
     let token = TokenClient::new(&world.env, &first.token);
     let payroll = &world.client.address;
-    StellarAssetClient::new(&world.env, &first.token).mint(&second.address, &100);
+    StellarAssetClient::new(&world.env, &first.token).mint(&second.address, &3_000);
     world.env.set_auths(&[]);
     world.pool.set_rate(&first.token, &(2 * SCALE));
     let a = world.fund_run(&first, true);
     world.pool.set_rate(&first.token, &SCALE);
     let b = world.fund_run(&second, true);
     let idle = world.fund(&first.fresh_run());
-    assert_eq!(world.client.get_run(&a).shares, 50);
-    assert_eq!(world.client.get_run(&b).shares, 100);
+    assert_eq!(world.client.get_run(&a).shares, 2_500);
+    assert_eq!(world.client.get_run(&b).shares, 3_000);
     let (recipient, payout) = world.recipient();
     let claim = world.claim_proof(&first, a, 0, &payout);
     let check_loss = |held| {
@@ -381,27 +384,30 @@ fn e2e_pool_loss_never_spends_other_shares_or_idle_balance() {
             Err(Ok(Error::InsufficientShares))
         );
         assert_eq!(world.shares(), held);
-        assert_eq!(world.client.get_run(&a).shares, 50);
+        assert_eq!(world.client.get_run(&a).shares, 2_500);
         assert_eq!(world.client.get_run(&a).claimed, 0);
         assert!(!world.client.is_spent(&a, &claim.nullifier));
-        assert_eq!(token.balance(payroll), 100);
+        assert_eq!(token.balance(payroll), 4_000);
         assert_eq!(world.client.get_run(&idle).claimed, 0);
     };
-    check_loss(150); // The pool would burn 50 shares belonging to b.
-    assert_eq!(world.client.get_run(&b).shares, 100);
+    check_loss(5_500); // The pool would burn 1,500 shares belonging to b.
+    assert_eq!(world.client.get_run(&b).shares, 3_000);
     let covered = world.claim_proof(&second, b, 0, &payout);
     assert_eq!(world.submit(b, &covered, &payout), Ok(()));
-    assert_eq!(token.balance(&recipient), 100);
-    check_loss(50); // Only 50 withdrawable, despite 100 idle.
+    assert_eq!(token.balance(&recipient), 2_000);
+    check_loss(3_500); // Even with b's buffer, the pool holds less than the claim.
 
     world.env.ledger().set_timestamp(EXPIRES);
     let before = token.balance(&first.address);
     world.client.reclaim(&a);
-    assert_eq!(token.balance(&first.address), before + 50);
+    assert_eq!(token.balance(&first.address), before + 2_500);
+    assert_eq!(world.shares(), 1_000);
+    world.client.reclaim(&b);
+    assert_eq!(token.balance(&second.address), 1_000);
     assert_eq!(world.shares(), 0);
-    assert_eq!(token.balance(payroll), 100);
+    assert_eq!(token.balance(payroll), 4_000);
     world.client.reclaim(&idle);
-    assert_eq!(token.balance(&first.address), before + 150);
+    assert_eq!(token.balance(&first.address), before + 6_500);
 }
 
 #[test]
@@ -418,49 +424,53 @@ fn e2e_reclaim_after_fractional_share_loss() {
     world.env.ledger().set_timestamp(EXPIRES);
     let before = token.balance(&employer.address);
 
-    // 50 stroops burns 100 shares, 51 burns 102. Neither can settle 101
+    // 550 stroops burns 1,100 shares, 551 burns 1,102. Neither can settle 1,101
     // while the pool also holds shares for another run.
     assert_eq!(
         world.client.try_reclaim(&first),
         Err(Ok(Error::IncompleteReclaim))
     );
     assert!(!world.client.get_run(&first).reclaimed);
-    assert_eq!(world.shares(), 303);
+    assert_eq!(world.shares(), 3_303);
     assert_eq!(token.balance(&employer.address), before);
     world.client.reclaim(&second);
-    assert_eq!(world.shares(), 101);
+    assert_eq!(world.shares(), 1_101);
     world.client.reclaim(&first);
     assert_eq!(world.shares(), 0);
-    assert_eq!(token.balance(&employer.address), before + 101 + 50);
+    assert_eq!(token.balance(&employer.address), before + 1_101 + 550);
 }
 
 #[test]
 #[ignore]
-fn e2e_rounding_retry_and_interest_after_full_claim() {
+fn e2e_immediate_claims_and_interest_after_full_claim() {
     let world = World::new();
     let employer = world.employer(8, &[(50, 0), (50, 0)]);
     let token = TokenClient::new(&world.env, &employer.token);
-    StellarAssetClient::new(&world.env, &employer.token).mint(&world.pool.address, &100);
+    StellarAssetClient::new(&world.env, &employer.token).mint(&world.pool.address, &1_000);
     world.env.set_auths(&[]);
     world.pool.set_rate(&employer.token, &(3 * SCALE / 2));
     let run = world.fund_run(&employer, true);
     let other = world.fund_run(&employer.fresh_run(), true);
-    assert_eq!(world.client.get_run(&run).shares, 66);
-    assert_eq!(world.shares(), 132);
+    assert_eq!(world.client.get_run(&run).shares, 733);
+    assert_eq!(world.shares(), 1_466);
     let (_, payout) = world.recipient();
     let first = world.claim_proof(&employer, run, 0, &payout);
     assert_eq!(world.submit(run, &first, &payout), Ok(()));
-    // 50 / 1.5 rounds up to 34 shares, leaving 32.
-    assert_eq!(world.client.get_run(&run).shares, 32);
+    // Each 50-stroop claim burns 34 shares after rounding up.
+    assert_eq!(world.client.get_run(&run).shares, 699);
     let second = world.claim_proof(&employer, run, 1, &payout);
+    let overdraw = Claim {
+        amount: 51,
+        ..second.clone()
+    };
     assert_eq!(
-        world.submit(run, &second, &payout),
-        Err(Ok(Error::InsufficientShares))
+        world.submit(run, &overdraw, &payout),
+        Err(Ok(Error::ExceedsTotal))
     );
-    assert_eq!(world.shares(), 98);
-    world.pool.set_rate(&employer.token, &(2 * SCALE));
     assert_eq!(world.submit(run, &second, &payout), Ok(()));
-    assert_eq!(world.client.get_run(&run).shares, 7);
+    assert_eq!(world.client.get_run(&run).shares, 665);
+    assert_eq!(world.shares(), 1_398);
+    world.pool.set_rate(&employer.token, &(2 * SCALE));
     world.env.ledger().set_timestamp(EXPIRES);
     let before = token.balance(&employer.address);
     world.client.reclaim(&run);
@@ -468,16 +478,64 @@ fn e2e_rounding_retry_and_interest_after_full_claim() {
     assert!(reclaimed.reclaimed);
     assert_eq!(reclaimed.claimed, 100);
     assert_eq!(reclaimed.shares, 0);
-    assert_eq!(token.balance(&employer.address), before + 14);
+    assert_eq!(token.balance(&employer.address), before + 1_330);
     assert_eq!(
         world.client.try_reclaim(&run),
         Err(Ok(Error::NothingToReclaim))
     );
-    assert_eq!(world.shares(), 66);
-    assert_eq!(world.client.get_run(&other).shares, 66);
+    assert_eq!(world.shares(), 733);
+    assert_eq!(world.client.get_run(&other).shares, 733);
     world.client.reclaim(&other);
-    assert_eq!(token.balance(&employer.address), before + 14 + 132);
+    assert_eq!(token.balance(&employer.address), before + 1_330 + 1_466);
     assert_eq!(world.shares(), 0);
+}
+
+#[test]
+#[ignore]
+fn e2e_earn_buffer_covers_32_immediate_claims() {
+    // Total 5,000,000 stroops. The first 31 amounts are divisible by 7,
+    // so a rate just below 7 costs nearly one extra share per claim.
+    let mut notes = [(156_247, 0); NOTES];
+    notes[NOTES - 1].0 = 156_343;
+    for (rate, remaining_shares, refund) in
+        [(3_490_000_000_000, 283, 987), (6_999_999_999_997, 111, 776)]
+    {
+        let world = World::new();
+        let employer = world.employer(10, &notes);
+        let token = TokenClient::new(&world.env, &employer.token);
+        let before = token.balance(&employer.address);
+        world.env.set_auths(&[]);
+        world.pool.set_rate(&employer.token, &rate);
+        let run = world.fund_run(&employer, true);
+        assert_eq!(token.balance(&employer.address), before - 5_001_000);
+        assert_eq!(token.balance(&world.pool.address), 5_001_000);
+        assert_eq!(world.client.get_run(&run).total, 5_000_000);
+
+        let (recipient, payout) = world.recipient();
+        for index in 0..NOTES {
+            let claim = world.claim_proof(&employer, run, index, &payout);
+            assert_eq!(
+                world.submit(run, &claim, &payout),
+                Ok(()),
+                "rate {rate}, note {index}"
+            );
+        }
+        assert_eq!(token.balance(&recipient), 5_000_000);
+        assert_eq!(world.client.get_run(&run).claimed, 5_000_000);
+        assert_eq!(world.shares(), remaining_shares);
+        world.env.ledger().set_timestamp(EXPIRES);
+        world.client.reclaim(&run);
+        assert_eq!(
+            token.balance(&employer.address),
+            before - 5_001_000 + refund
+        );
+        assert_eq!(token.balance(&world.client.address), 0);
+        assert_eq!(world.shares(), 0);
+        let settled = world.client.get_run(&run);
+        assert!(settled.reclaimed);
+        assert_eq!(settled.shares, 0);
+        assert_eq!(settled.claimed, 5_000_000);
+    }
 }
 
 #[test]
@@ -571,8 +629,7 @@ fn e2e_rejected_claims_and_reclaim() {
     );
     let aliased = Claim {
         nullifier: claim.nullifier.add(&modulus),
-        proof: claim.proof.clone(),
-        ..claim
+        ..claim.clone()
     };
     assert_eq!(
         world.submit(first, &aliased, &to_alice),
@@ -601,9 +658,7 @@ fn e2e_rejected_claims_and_reclaim() {
     let last = world.claim_proof(&employer, first, 2, &to_bob);
     let overdraw = Claim {
         amount: 901,
-        nullifier: last.nullifier.clone(),
-        proof: last.proof.clone(),
-        ..last
+        ..last.clone()
     };
     assert_eq!(
         world.submit(first, &overdraw, &to_bob),

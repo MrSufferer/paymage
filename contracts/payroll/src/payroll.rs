@@ -42,6 +42,12 @@ const EXTEND_TO: u32 = 518400;
 /// Shortest allowed time between funding a run and its expiry, in seconds.
 pub const MIN_RUN_DURATION: u64 = 30 * 24 * 60 * 60;
 
+/// Extra stroops the employer supplies on an earn run to cover rounding on
+/// supply and up to 32 withdrawals. The unused balance returns on reclaim.
+/// Keep this fixed so a rate change between simulation and execution cannot
+/// change the authorized transfer. It is excluded from the proved note total.
+pub const EARN_BUFFER: i128 = 1_000;
+
 /// CCTP burns 6 decimals; the 7th digit of a Stellar amount would stay behind.
 const CCTP_DUST: i128 = 10;
 /// CCTP finality threshold of a standard (finalized) transfer.
@@ -279,8 +285,8 @@ impl Payroll {
     }
 
     /// Fund a run: `proof` shows that the notes under `notes_root` sum to
-    /// `total`, which moves from `employer` into this contract. With `earn` the
-    /// whole total is then supplied to the Blend pool.
+    /// `total`. With `earn`, the employer also pays `EARN_BUFFER` and the
+    /// contract supplies the full transfer to Blend.
     pub fn fund(
         env: Env,
         employer: Address,
@@ -312,9 +318,18 @@ impl Payroll {
         );
         Self::verify(&env, &DataKey::FundVerifier, &proof, &public_inputs)?;
 
-        TokenClient::new(&env, &token).transfer(&employer, env.current_contract_address(), &total);
+        let deposit = if earn {
+            total.checked_add(EARN_BUFFER).ok_or(Error::InvalidAmount)?
+        } else {
+            total
+        };
+        TokenClient::new(&env, &token).transfer(
+            &employer,
+            env.current_contract_address(),
+            &deposit,
+        );
         let shares = if earn {
-            Self::pool_supply(&env, &token, total)?
+            Self::pool_supply(&env, &token, deposit)?
         } else {
             0
         };
