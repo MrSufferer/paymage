@@ -8,14 +8,15 @@
 #
 # Prerequisites:
 #   - stellar CLI 27.0.0+
-#   - Circuit keys (add REGEN_KEYS=1 after a circuit source change):
-#     ONLY_COMPILE_CIRCUITS=payrollFund_5,payrollClaim_5 \
-#       ONLY_KEY_CIRCUITS=payrollFund_5,payrollClaim_5 cargo build -p circuits
+#   - Existing payroll VK JSONs in testdata/ for fresh verifier deployments.
 #
 # Usage:
-#   deployments/scripts/deploy-payroll.sh <network> --deployer <name>
+#   deployments/scripts/deploy-payroll.sh <network> --deployer <name> \
+#     [--fund-verifier <id> --claim-verifier <id>] \
+#     [--token-messenger <id> --blend-pool <id>]
 #
-# Networks: testnet, futurenet
+# Supply both verifier IDs to reuse an existing pair. Only testnet has
+# defaults for Circle's TokenMessengerMinter and Blend TestnetV2.
 
 set -euo pipefail
 
@@ -31,16 +32,40 @@ NETWORK="${1:-}"
 shift || true
 
 DEPLOYER=""
+FUND_VERIFIER_ID=""
+CLAIM_VERIFIER_ID=""
+TOKEN_MESSENGER=""
+BLEND_POOL=""
+if [[ "$NETWORK" == testnet ]]; then
+  TOKEN_MESSENGER="CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP"
+  BLEND_POOL="CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF"
+fi
 
 while [[ $# -gt 0 ]]; do
+  [[ $# -ge 2 ]] || die "missing value for $1"
   case "$1" in
     --deployer) DEPLOYER="$2"; shift 2 ;;
+    --fund-verifier) FUND_VERIFIER_ID="$2"; shift 2 ;;
+    --claim-verifier) CLAIM_VERIFIER_ID="$2"; shift 2 ;;
+    --token-messenger) TOKEN_MESSENGER="$2"; shift 2 ;;
+    --blend-pool) BLEND_POOL="$2"; shift 2 ;;
     *) die "unknown option: $1" ;;
   esac
 done
 
 [[ -n "$NETWORK" ]] || die "usage: deploy-payroll.sh <network> --deployer <name>"
 [[ -n "$DEPLOYER" ]] || die "--deployer required"
+[[ "$TOKEN_MESSENGER" =~ ^C[A-Z2-7]{55}$ ]] || die "provide a contract ID for --token-messenger"
+[[ "$BLEND_POOL" =~ ^C[A-Z2-7]{55}$ ]] || die "provide a contract ID for --blend-pool"
+if [[ -n "$FUND_VERIFIER_ID" || -n "$CLAIM_VERIFIER_ID" ]]; then
+  [[ "$FUND_VERIFIER_ID" =~ ^C[A-Z2-7]{55}$ && "$CLAIM_VERIFIER_ID" =~ ^C[A-Z2-7]{55}$ ]] \
+    || die "provide contract IDs for both --fund-verifier and --claim-verifier"
+else
+  FUND_VK_JSON="$ROOT_DIR/testdata/payrollFund_5_vk.json"
+  CLAIM_VK_JSON="$ROOT_DIR/testdata/payrollClaim_5_vk.json"
+  [[ -f "$FUND_VK_JSON" ]] || die "missing VK JSON: $FUND_VK_JSON"
+  [[ -f "$CLAIM_VK_JSON" ]] || die "missing VK JSON: $CLAIM_VK_JSON"
+fi
 need stellar
 
 resolve_address() {
@@ -59,10 +84,6 @@ resolve_address() {
 DEPLOYER_ADDR="$(resolve_address "$DEPLOYER")"
 
 PAYROLL_WASM="$WASM_DIR/payroll.wasm"
-FUND_VK_JSON="$ROOT_DIR/testdata/payrollFund_5_vk.json"
-CLAIM_VK_JSON="$ROOT_DIR/testdata/payrollClaim_5_vk.json"
-[[ -f "$FUND_VK_JSON" ]] || die "missing VK JSON: $FUND_VK_JSON (build the circuit keys first, see the header)"
-[[ -f "$CLAIM_VK_JSON" ]] || die "missing VK JSON: $CLAIM_VK_JSON (build the circuit keys first, see the header)"
 
 step "building payroll contract..."
 stellar contract build \
@@ -91,12 +112,13 @@ deploy_verifier() {
   echo "$id"
 }
 
-step "deploying fund verifier..."
-FUND_VERIFIER_ID="$(deploy_verifier "$FUND_VK_JSON")"
+if [[ -z "$FUND_VERIFIER_ID" ]]; then
+  step "deploying fund verifier..."
+  FUND_VERIFIER_ID="$(deploy_verifier "$FUND_VK_JSON")"
+  step "deploying claim verifier..."
+  CLAIM_VERIFIER_ID="$(deploy_verifier "$CLAIM_VK_JSON")"
+fi
 step "fund verifier: $FUND_VERIFIER_ID"
-
-step "deploying claim verifier..."
-CLAIM_VERIFIER_ID="$(deploy_verifier "$CLAIM_VK_JSON")"
 step "claim verifier: $CLAIM_VERIFIER_ID"
 
 step "deploying payroll with __constructor args..."
@@ -106,12 +128,14 @@ PAYROLL_OUTPUT="$(stellar contract deploy \
   --network "$NETWORK" \
   -- \
   --fund_verifier "$FUND_VERIFIER_ID" \
-  --claim_verifier "$CLAIM_VERIFIER_ID" 2>&1)"
+  --claim_verifier "$CLAIM_VERIFIER_ID" \
+  --token_messenger "$TOKEN_MESSENGER" \
+  --blend_pool "$BLEND_POOL" 2>&1)"
 PAYROLL_ID="$(grep -Eo 'C[A-Z0-9]{55}' <<<"$PAYROLL_OUTPUT" | head -1)"
 [[ -n "$PAYROLL_ID" ]] || die "failed to parse payroll contract id"
 step "payroll: $PAYROLL_ID"
 
-PAYROLL_DEPLOY_JSON="{\"network\":\"$NETWORK\",\"deployer\":\"$DEPLOYER_ADDR\",\"fund_verifier\":\"$FUND_VERIFIER_ID\",\"claim_verifier\":\"$CLAIM_VERIFIER_ID\",\"payroll\":\"$PAYROLL_ID\",\"vk\":\"payrollFund_5 + payrollClaim_5\"}"
+PAYROLL_DEPLOY_JSON="{\"network\":\"$NETWORK\",\"deployer\":\"$DEPLOYER_ADDR\",\"fund_verifier\":\"$FUND_VERIFIER_ID\",\"claim_verifier\":\"$CLAIM_VERIFIER_ID\",\"token_messenger\":\"$TOKEN_MESSENGER\",\"blend_pool\":\"$BLEND_POOL\",\"payroll\":\"$PAYROLL_ID\",\"vk\":\"payrollFund_5 + payrollClaim_5\"}"
 
 DEPLOYMENTS_DIR="$ROOT_DIR/deployments/$NETWORK"
 mkdir -p "$DEPLOYMENTS_DIR"
@@ -125,4 +149,6 @@ echo "  Network:        $NETWORK"
 echo "  Deployer:       $DEPLOYER_ADDR"
 echo "  Fund Verifier:  $FUND_VERIFIER_ID"
 echo "  Claim Verifier: $CLAIM_VERIFIER_ID"
+echo "  Token Messenger: $TOKEN_MESSENGER"
+echo "  Blend Pool:     $BLEND_POOL"
 echo "  Payroll:        $PAYROLL_ID"

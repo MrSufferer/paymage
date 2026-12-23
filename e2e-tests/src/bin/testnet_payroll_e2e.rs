@@ -6,8 +6,13 @@
 //!   cargo run -p e2e-tests --bin testnet_payroll_e2e
 //! ```
 //!
-//! Optional: `STELLAR_NETWORK` (testnet), `STELLAR_RECIPIENT` (the source),
-//! `PAYROLL_TOKEN` (testnet XLM).
+//! `PAYROLL_EARN=true` supplies the run plus 1,000 extra stroops to Blend (default false).
+//! `PAYROLL_PAYOUT=stellar` (default) pays `STELLAR_RECIPIENT` or the source.
+//! `PAYROLL_PAYOUT=cctp` requires `CCTP_RECIPIENT` (20 or 32 bytes of hex)
+//! and uses `CCTP_DOMAIN` (default 6). The claim initiates a burn on Stellar.
+//! `STELLAR_NETWORK` defaults to testnet, `PAYROLL_TOKEN` to testnet XLM
+//! for Stellar or Circle USDC for CCTP. Earning with CCTP requires a pool
+//! that lists Circle's token. Blend TestnetV2 lists a different USDC.
 
 use anyhow::{Context, Result, anyhow, bail};
 use num_bigint::BigUint;
@@ -20,8 +25,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const TOKEN_CONTRACT: &str = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
-/// 0.5 XLM in stroops.
+const XLM: &str = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+const CIRCLE_USDC: &str = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
+/// 0.5 tokens at seven decimals.
 const AMOUNT: u64 = 5_000_000;
 /// One day more than the contract's minimum run duration.
 const RUN_SECONDS: u64 = 31 * 24 * 60 * 60;
@@ -29,19 +35,37 @@ const RUN_SECONDS: u64 = 31 * 24 * 60 * 60;
 fn main() -> Result<()> {
     let network = env::var("STELLAR_NETWORK").unwrap_or_else(|_| "testnet".to_string());
     let source = env::var("STELLAR_SOURCE").unwrap_or_else(|_| "payroll-admin".to_string());
-    let recipient = env::var("STELLAR_RECIPIENT").unwrap_or_else(|_| source.clone());
     let contract = env::var("PAYROLL_CONTRACT").context("set PAYROLL_CONTRACT")?;
-    let token = env::var("PAYROLL_TOKEN").unwrap_or_else(|_| TOKEN_CONTRACT.to_string());
-    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/testnet-payroll-e2e");
-    fs::create_dir_all(&out_dir)?;
-
-    // The payout argument is JSON, where the CLI does not resolve identities.
-    let recipient = if recipient.len() == 56 && recipient.starts_with(['G', 'C']) {
-        recipient
-    } else {
-        stellar(&["keys", "address", &recipient])?
+    let earn = env::var("PAYROLL_EARN")
+        .unwrap_or_else(|_| "false".to_string())
+        .parse::<bool>()
+        .context("PAYROLL_EARN must be true or false")?;
+    let path = env::var("PAYROLL_PAYOUT").unwrap_or_else(|_| "stellar".to_string());
+    let (payout, default_token) = match path.as_str() {
+        "stellar" => {
+            // The CLI does not resolve identities inside JSON.
+            let mut recipient = env::var("STELLAR_RECIPIENT").unwrap_or_else(|_| source.clone());
+            if recipient.len() != 56 || !recipient.starts_with(['G', 'C']) {
+                recipient = stellar(&["keys", "address", &recipient])?;
+            }
+            (json!({ "Stellar": recipient }), XLM)
+        }
+        "cctp" => {
+            let domain = env::var("CCTP_DOMAIN")
+                .unwrap_or_else(|_| "6".to_string())
+                .parse::<u32>()
+                .context("CCTP_DOMAIN must be a u32")?;
+            let recipient = env::var("CCTP_RECIPIENT").context("set CCTP_RECIPIENT")?;
+            (cctp_payout(domain, &recipient)?, CIRCLE_USDC)
+        }
+        _ => bail!("PAYROLL_PAYOUT must be stellar or cctp"),
     };
-    let payout = json!({ "Stellar": recipient }).to_string();
+    let payout = payout.to_string();
+    let token = env::var("PAYROLL_TOKEN").unwrap_or_else(|_| default_token.to_string());
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/testnet-payroll-e2e")
+        .join(std::process::id().to_string());
+    fs::create_dir_all(&out_dir)?;
 
     let invoke = |send: &str, args: &[&str]| {
         let mut command = vec![
@@ -74,7 +98,7 @@ fn main() -> Result<()> {
         .saturating_add(RUN_SECONDS)
         .to_string();
 
-    println!("==> Funding a run...");
+    println!("==> Funding a run (earn={earn}, payout={path})...");
     let run_id = invoke(
         "yes",
         &[
@@ -91,6 +115,8 @@ fn main() -> Result<()> {
             &AMOUNT.to_string(),
             "--expires_at",
             &expires_at,
+            "--earn",
+            &earn.to_string(),
         ],
     )?;
     let run_id: u64 = run_id
@@ -142,6 +168,17 @@ fn main() -> Result<()> {
     );
     println!("✅ Funded and claimed run {run_id}.");
     Ok(())
+}
+
+fn cctp_payout(domain: u32, recipient: &str) -> Result<serde_json::Value> {
+    let hex = recipient.strip_prefix("0x").unwrap_or(recipient);
+    if !matches!(hex.len(), 40 | 64)
+        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+        || hex.bytes().all(|b| b == b'0')
+    {
+        bail!("CCTP_RECIPIENT must be a nonzero 20- or 32-byte hex address");
+    }
+    Ok(json!({ "Cctp": { "domain": domain, "recipient": format!("{hex:0>64}") } }))
 }
 
 /// Runs the CLI and returns its trimmed stdout.
@@ -200,4 +237,24 @@ fn write(out_dir: &Path, name: &str, value: &str) -> Result<String> {
     path.into_os_string()
         .into_string()
         .map_err(|path| anyhow!("non-utf8 path: {path:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cctp_cli_encodes_recipient_before_funding() {
+        let address = "ab".repeat(20);
+        let padded = format!("{}{address}", "00".repeat(12));
+        let expected = json!({"Cctp": {"domain": 6, "recipient": padded}});
+        assert_eq!(
+            cctp_payout(6, &format!("0x{address}")).expect("EVM"),
+            expected
+        );
+        assert_eq!(cctp_payout(6, &padded).expect("bytes32"), expected);
+        for invalid in ["0".repeat(64), "ag".repeat(20), "ab".repeat(19)] {
+            assert!(cctp_payout(6, &invalid).is_err());
+        }
+    }
 }
