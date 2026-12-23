@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { contract } from "../lib/config";
 import { expect, type BrowserContext } from "@playwright/test";
 import {
   Networks,
@@ -10,6 +12,7 @@ import {
 import { u64, u256, i128 } from "../lib/chain";
 
 const base64 = (val: xdr.ScVal) => val.toXDR("base64");
+const issuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 const bool = xdr.ScVal.scvBool;
 
 function fields(values: Record<string, xdr.ScVal>) {
@@ -56,6 +59,15 @@ function confirmed(envelopeXdr: string, returnValue: xdr.ScVal) {
 }
 
 export class Ledger {
+  id = 0n;
+  employer = "";
+  xlm = "10000.0000000";
+  funded = new Set<string>();
+  trustlines = new Set<string>();
+  signers: string[] = [];
+  alreadyFunded = false;
+  missingReads = 0;
+  reads = 0;
   run: Record<string, xdr.ScVal> = {};
   transactions = new Map<string, ReturnType<typeof confirmed>>();
   events: object[] = [];
@@ -80,7 +92,10 @@ export class Ledger {
           json,
           headers: { "access-control-allow-origin": "*" },
         });
-      if (url.hostname === "friendbot.stellar.org") return reply({});
+      if (url.hostname === "friendbot.stellar.org") {
+        this.funded.add(url.searchParams.get("addr")!);
+        return reply({});
+      }
       if (url.hostname === "horizon-testnet.stellar.org") {
         if (url.pathname === "/paths/strict-receive") {
           expect(url.searchParams.get("destination_asset_issuer")).toBe(
@@ -93,16 +108,44 @@ export class Ledger {
         if (url.pathname === "/transactions") {
           const envelope = new URLSearchParams(request.postData()!).get("tx")!;
           const tx = new Transaction(envelope, Networks.TESTNET);
-          expect(tx.operations.map((op) => op.type)).toEqual([
-            "changeTrust",
-            "pathPaymentStrictReceive",
-          ]);
-          this.swaps++;
+          expect(
+            Keypair.fromPublicKey(tx.source).verify(
+              tx.hash(),
+              tx.signatures[0].signature(),
+            ),
+          ).toBe(true);
+          const [trust, swap] = tx.operations;
+          expect(trust.type).toBe("changeTrust");
+          if (trust.type === "changeTrust") {
+            expect(trust.line.toString()).toBe("USDC:" + issuer);
+            this.trustlines.add(tx.source);
+          }
+          if (swap) {
+            expect(swap.type).toBe("pathPaymentStrictReceive");
+            this.swaps++;
+          }
           return reply({});
         }
+        const address = url.pathname.split("/").pop()!;
+        expect(this.funded.has(address)).toBe(true);
         return reply({
-          sequence: "10",
-          balances: [{ asset_type: "native", balance: "10000.0000000" }],
+          sequence: this.trustlines.has(address) ? "11" : "10",
+          balances: [
+            { asset_type: "native", balance: this.xlm },
+            ...(this.trustlines.has(address)
+              ? [
+                  {
+                    asset_type: "credit_alphanum4",
+                    asset_code: "USDC",
+                    asset_issuer: issuer,
+                    balance:
+                      address === this.employer || !this.employer
+                        ? "20.0000000"
+                        : "0.0000000",
+                  },
+                ]
+              : []),
+          ],
         });
       }
       if (url.hostname === "iris-api-sandbox.circle.com") {
@@ -131,17 +174,25 @@ export class Ledger {
       if (method === "getHealth")
         return respond({ oldestLedger: 1, latestLedger: 500 });
       if (method === "getEvents") {
-        expect(params.filters[0].topics[0]).toEqual([
-          base64(xdr.ScVal.scvSymbol("note_claimed_event")),
-          base64(u64(7n)),
+        expect(params.filters[0].topics).toEqual([
+          [
+            base64(xdr.ScVal.scvSymbol("run_funded_event")),
+            base64(u64(this.id)),
+            "*",
+          ],
+          [
+            base64(xdr.ScVal.scvSymbol("note_claimed_event")),
+            base64(u64(this.id)),
+          ],
         ]);
         return respond({ events: this.events });
       }
-      if (method === "getTransaction")
+      if (method === "getTransaction") {
+        expect(this.lost).toBe(false);
         return respond(
           this.transactions.get(params.hash) ?? { status: "NOT_FOUND" },
         );
-
+      }
       const envelope = params.transaction;
       const tx = new Transaction(envelope, Networks.TESTNET);
       const hash = tx.hash().toString("hex");
@@ -151,13 +202,35 @@ export class Ledger {
       const invocation = op.func.invokeContract();
       const fn = invocation.functionName().toString();
       const args = invocation.args();
+      const current = xdr.ScVal.scvAddress(invocation.contractAddress());
+      expect(scValToNative(current)).toBe(contract);
+      function derive(employer: xdr.ScVal, root: xdr.ScVal) {
+        const payload = xdr.ScVal.scvVec([current, employer, root]).toXDR();
+        return createHash("sha256").update(payload).digest().readBigUInt64BE(0);
+      }
       let value = xdr.ScVal.scvVoid();
+      if (fn !== "run_id" && fn !== "fund")
+        expect(scValToNative(args[0])).toBe(this.id);
       switch (fn) {
+        case "run_id":
+          this.id = derive(args[0], args[1]);
+          this.employer = scValToNative(args[0]);
+          value = u64(this.id);
+          break;
         case "fund":
-          value = u64(method === "simulateTransaction" ? 6n : 7n);
+          expect(derive(args[0], args[3])).toBe(this.id);
+          expect(tx.source).toBe(this.employer);
+          value = u64(this.id);
+          if (this.alreadyFunded || this.run.total) {
+            this.recordFund(args, hash);
+            return respond({ error: "HostError: Error(Contract, #17)" });
+          }
           break;
         case "get_run":
-          expect(scValToNative(args[0])).toBe(7n);
+          this.reads++;
+          if (!this.run.total || this.reads <= this.missingReads)
+            return respond({ error: "HostError: Error(Contract, #5)" });
+
           value = fields(
             this.expired ? { ...this.run, expires_at: u64(1n) } : this.run,
           );
@@ -196,24 +269,11 @@ export class Ledger {
         ]);
       }
       if (fn === "fund") {
-        const [employer, token, , notes_root, total, expires_at, earn] = args;
-        expect(scValToNative(expires_at)).toBeGreaterThan(
-          BigInt(Math.floor(Date.now() / 1000) + 30 * 86400),
-        );
-        this.run = {
-          employer,
-          token,
-          notes_root,
-          total,
-          expires_at,
-          earn,
-          claimed: i128(0n),
-          shares: earn.b() ? total : i128(0n),
-          reclaimed: bool(false),
-        };
+        this.recordFund(args, hash);
       }
       if (fn === "claim") {
         const [run, , nullifier, amount, , payout] = args;
+        this.signers.push(tx.source);
         const n = scValToNative(nullifier);
         expect(this.spent.has(n)).toBe(false);
         this.spent.add(n);
@@ -242,10 +302,40 @@ export class Ledger {
       if (fn === "reclaim") this.run.reclaimed = bool(true);
       this.transactions.set(hash, confirmed(envelope, value));
       if (this.lost) {
-        this.lost = false;
         return route.abort();
       }
       return respond({ hash, status: "PENDING" });
+    });
+  }
+
+  private recordFund(args: xdr.ScVal[], hash: string) {
+    const [employer, token, , notes_root, total, expires_at, earn] = args;
+    expect(scValToNative(expires_at)).toBeGreaterThan(
+      BigInt(Math.floor(Date.now() / 1000) + 30 * 86400),
+    );
+    this.run = {
+      employer,
+      token,
+      notes_root,
+      total,
+      expires_at,
+      earn,
+      claimed: i128(0n),
+      shares: earn.b() ? i128(BigInt(scValToNative(total)) + 1000n) : i128(0n),
+      reclaimed: bool(false),
+    };
+
+    this.events.push({
+      contractId: contract,
+      topic: [
+        base64(xdr.ScVal.scvSymbol("run_funded_event")),
+        base64(u64(this.id)),
+        base64(employer),
+      ],
+      inSuccessfulContractCall: true,
+      value: base64(fields({ total, notes_root, token, expires_at, earn })),
+      type: "contract",
+      txHash: hash,
     });
   }
 }
