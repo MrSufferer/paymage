@@ -13,14 +13,14 @@
     "test:proof": "node scripts/prove.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.2.5",
     "@stellar/freighter-api": "^6.0.1",
     "@stellar/stellar-sdk": "^14.5.0",
     "lucide-react": "^0.330.0",
     "next": "14.2.35",
     "react": "^18",
     "react-dom": "^18",
-    "zod": "^4.3.6",
-    "@fontsource-variable/dm-sans": "^5.2.5"
+    "zod": "^4.3.6"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",
@@ -28,7 +28,7 @@
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "eslint": "^8.57.1",
-    "eslint-config-next": "^14.1.0",
+    "eslint-config-next": "14.2.35",
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "typescript": "^5.9.3",
     "vitest": "^4.0.18"
