@@ -9,6 +9,9 @@ export function Burn({ hash }: { hash: string }) {
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [wallet, setWallet] = useState<"ready" | "missing" | "checked">(
+    "missing",
+  );
   const [tx, setTx] = useState("");
   useEffect(() => {
     const abort = new AbortController();
@@ -17,8 +20,10 @@ export function Burn({ hash }: { hash: string }) {
       try {
         const result = await attestation(hash, abort.signal);
         if (abort.signal.aborted) return;
-        if (result) setData(result);
-        else timer = setTimeout(poll, 5000);
+        if (result) {
+          setWallet(provider() ? "ready" : "missing");
+          setData(result);
+        } else timer = setTimeout(poll, 5000);
       } catch (e) {
         if (!abort.signal.aborted) setError(message(e));
       }
@@ -72,14 +77,27 @@ export function Burn({ hash }: { hash: string }) {
                 <Explorer base value={tx} />
               </code>
             </p>
-          ) : provider() ? (
+          ) : wallet === "ready" ? (
             <button disabled={busy} onClick={mint}>
               Receive on Base Sepolia
             </button>
           ) : (
-            <p>Use these values with receiveMessage on Base Sepolia.</p>
+            <>
+              <p>
+                Circle confirmed your transfer. You need a Base Sepolia wallet
+                with test ETH to receive your USDC.
+              </p>
+              <button
+                onClick={() => setWallet(provider() ? "ready" : "checked")}
+              >
+                Check again for a wallet
+              </button>
+              {wallet === "checked" && (
+                <p role="status">No wallet found in this browser yet.</p>
+              )}
+            </>
           )}
-          <details open={!provider()}>
+          <details>
             <summary>Message and attestation</summary>
             <label>
               Message

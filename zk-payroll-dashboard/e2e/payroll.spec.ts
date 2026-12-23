@@ -256,9 +256,17 @@ test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback
   await page.getByLabel("Base Sepolia address").fill("0x" + "ab".repeat(20));
   await sign(page, "Claim");
   await expect(
+    page.getByText(/Circle confirmed your transfer.*test ETH/),
+  ).toBeVisible();
+  const check = page.getByRole("button", { name: "Check again for a wallet" });
+  await check.click();
+  await expect(page.getByText(/No wallet found/)).toBeVisible();
+  await expect(page.getByLabel("Attestation", { exact: true })).toBeHidden();
+  await page.getByText("Message and attestation").click();
+  await expect(
     page.getByRole("textbox", { name: "Attestation", exact: true }),
   ).toHaveValue("0x1234");
-  await page.addInitScript(() => {
+  const addWallet = () => {
     Object.assign(window, {
       ethereum: {
         request: async ({
@@ -283,7 +291,11 @@ test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback
         },
       },
     });
-  });
+  };
+  await page.evaluate(addWallet);
+  await check.click();
+  await expect(page.getByText("Receive on Base Sepolia")).toBeVisible();
+  await page.addInitScript(addWallet);
   await page.reload();
   await page.getByText("Receive on Base Sepolia").click();
   await expect(page.getByText("0xfeed")).toHaveAttribute(
