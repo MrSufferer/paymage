@@ -4,6 +4,9 @@
 # env-var takes precedence when set).
 [env]
 VERIFIER_VK_JSON = { value = "testdata/policy_tx_2_2_vk.json", relative = true }
+# The two payroll verifiers built by e2e-tests/verifiers.
+VERIFIER_VK_JSON_PAYROLL_FUND_VERIFIER = { value = "testdata/payrollFund_5_vk.json", relative = true }
+VERIFIER_VK_JSON_PAYROLL_CLAIM_VERIFIER = { value = "testdata/payrollClaim_5_vk.json", relative = true }
 
 [target.wasm32-unknown-unknown]
 runner = "wasm-bindgen-test-runner"

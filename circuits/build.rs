@@ -52,9 +52,8 @@ const GROTH16_KEY_CIRCUITS: &[&str] = &[
     "policy_tx_2_2",
     "selectiveDisclosure_1",
     "compliantIntent_1",
-    "payroll_20",
-    "payroll_10_10",
-    "payrollWithdraw_10",
+    "payrollFund_5",
+    "payrollClaim_5",
 ];
 
 /// `testdata/` filenames (`{stem}{suffix}`) that invalidate the build when

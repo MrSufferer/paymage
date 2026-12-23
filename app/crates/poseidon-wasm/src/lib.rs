@@ -13,6 +13,13 @@
 //! - `poseidon2_compress`: the Merkle internal-node hash `PoseidonCompress()` =
 //!   `(Permutation(2)([l, r]) + [l, r])[0]`.
 //!
+//! The current payroll circuits (`payrollFund.circom`, `payrollClaim.circom`)
+//! use:
+//! - `owner_pk`: `Poseidon2(1)(secret)`, ds 0x10.
+//! - `note_commitment`: `Poseidon2(3)(tag, amount, unlockAt)`, ds 0x12, where
+//!   `tag = Poseidon2(2)(ownerPk, salt)`, ds 0x11.
+//! - `nullifier`: `Poseidon2(2)(secret, commitment)`, ds 0x13.
+//!
 //! Field elements are exchanged as 32-byte big-endian hex strings (no `0x`
 //! prefix), matching the BN254 Fr wire format used everywhere else in this
 //! project.
@@ -27,7 +34,9 @@ use zkhash::{
     fields::bn256::FpBN256,
     poseidon2::{
         poseidon2::Poseidon2,
-        poseidon2_instance_bn256::{POSEIDON2_BN256_PARAMS_2, POSEIDON2_BN256_PARAMS_4},
+        poseidon2_instance_bn256::{
+            POSEIDON2_BN256_PARAMS_2, POSEIDON2_BN256_PARAMS_3, POSEIDON2_BN256_PARAMS_4,
+        },
     },
 };
 
@@ -37,6 +46,12 @@ type Fr = FpBN256;
 const FR_BYTES: usize = 32;
 /// Hex string length for a 32-byte BN254 field element.
 const HEX_LEN: usize = 64;
+
+// Domain separators; must match the payroll circuits.
+const DS_OWNER_PK: u64 = 0x10;
+const DS_OWNER_TAG: u64 = 0x11;
+const DS_NOTE: u64 = 0x12;
+const DS_NULLIFIER: u64 = 0x13;
 
 fn parse_fr(hex_in: &str) -> Result<Fr, JsValue> {
     let clean = hex_in.trim_start_matches("0x");
@@ -92,6 +107,62 @@ fn commitment_id_fr(commitment: Fr, ds: Fr) -> Fr {
 fn compress_fr(l: Fr, r: Fr) -> Fr {
     let out = perm(&POSEIDON2_BN256_PARAMS_2, &[l, r]);
     out[0] + l
+}
+
+/// Owner public key (core): `Poseidon2(1)(secret)`.
+pub fn owner_pk_fr(secret: Fr) -> Fr {
+    perm(&POSEIDON2_BN256_PARAMS_2, &[secret, Fr::from(DS_OWNER_PK)])[0]
+}
+
+/// Note commitment (core): the owner tag hides `owner_pk` behind `salt`.
+pub fn note_commitment_fr(owner_pk: Fr, amount: Fr, unlock_at: Fr, salt: Fr) -> Fr {
+    let tag = perm(
+        &POSEIDON2_BN256_PARAMS_3,
+        &[owner_pk, salt, Fr::from(DS_OWNER_TAG)],
+    )[0];
+    perm(
+        &POSEIDON2_BN256_PARAMS_4,
+        &[tag, amount, unlock_at, Fr::from(DS_NOTE)],
+    )[0]
+}
+
+/// Nullifier (core): `Poseidon2(2)(secret, commitment)`.
+pub fn nullifier_fr(secret: Fr, commitment: Fr) -> Fr {
+    perm(
+        &POSEIDON2_BN256_PARAMS_3,
+        &[secret, commitment, Fr::from(DS_NULLIFIER)],
+    )[0]
+}
+
+/// Owner public key of `secret`.
+#[wasm_bindgen]
+pub fn owner_pk(secret_hex: &str) -> Result<String, JsValue> {
+    Ok(fr_to_hex(&owner_pk_fr(parse_fr(secret_hex)?)))
+}
+
+/// Merkle leaf of a payroll note.
+#[wasm_bindgen]
+pub fn note_commitment(
+    owner_pk_hex: &str,
+    amount_hex: &str,
+    unlock_at_hex: &str,
+    salt_hex: &str,
+) -> Result<String, JsValue> {
+    Ok(fr_to_hex(&note_commitment_fr(
+        parse_fr(owner_pk_hex)?,
+        parse_fr(amount_hex)?,
+        parse_fr(unlock_at_hex)?,
+        parse_fr(salt_hex)?,
+    )))
+}
+
+/// Nullifier of the note `commitment` owned by `secret`.
+#[wasm_bindgen]
+pub fn nullifier(secret_hex: &str, commitment_hex: &str) -> Result<String, JsValue> {
+    Ok(fr_to_hex(&nullifier_fr(
+        parse_fr(secret_hex)?,
+        parse_fr(commitment_hex)?,
+    )))
 }
 
 /// Salary commitment leaf: `Poseidon2(3)` = `Permutation(4)([emp, sal, salt,
@@ -205,5 +276,48 @@ mod tests {
         // Root must differ from any leaf.
         assert_ne!(root, leaf0);
         assert_ne!(root, leaf1);
+    }
+
+    /// `owner_pk` matches `Permutation(2)([secret, 0x10])[0]`.
+    #[test]
+    fn owner_pk_matches_direct_perm() {
+        let secret = Fr::from(42u64);
+        let direct =
+            Poseidon2::new(&POSEIDON2_BN256_PARAMS_2).permutation(&[secret, Fr::from(0x10u64)])[0];
+        assert_eq!(owner_pk_fr(secret), direct);
+    }
+
+    /// `note_commitment` matches the owner tag (ds 0x11) hashed into the leaf
+    /// (ds 0x12).
+    #[test]
+    fn note_commitment_matches_direct_perm() {
+        let (pk, amount, unlock_at, salt) = (
+            Fr::from(1u64),
+            Fr::from(2u64),
+            Fr::from(3u64),
+            Fr::from(4u64),
+        );
+        let tag =
+            Poseidon2::new(&POSEIDON2_BN256_PARAMS_3).permutation(&[pk, salt, Fr::from(0x11u64)])
+                [0];
+        let direct = Poseidon2::new(&POSEIDON2_BN256_PARAMS_4).permutation(&[
+            tag,
+            amount,
+            unlock_at,
+            Fr::from(0x12u64),
+        ])[0];
+        assert_eq!(note_commitment_fr(pk, amount, unlock_at, salt), direct);
+    }
+
+    /// `nullifier` matches `Permutation(3)([secret, commitment, 0x13])[0]`.
+    #[test]
+    fn nullifier_matches_direct_perm() {
+        let (secret, commitment) = (Fr::from(5u64), Fr::from(6u64));
+        let direct = Poseidon2::new(&POSEIDON2_BN256_PARAMS_3).permutation(&[
+            secret,
+            commitment,
+            Fr::from(0x13u64),
+        ])[0];
+        assert_eq!(nullifier_fr(secret, commitment), direct);
     }
 }

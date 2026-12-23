@@ -14,13 +14,9 @@ circom-groth16-verifier = { workspace = true }
 # Circuit dependencies
 circuits = { workspace = true, features = ["std"] }
 # Contract dependencies
-contract-types = { workspace = true }
-payroll = { workspace = true }
 pool = { workspace = true }
+payroll-e2e = { path = "payroll" }
 soroban-utils = { workspace = true }
-# Prover / witness (native, for real proof generation)
-prover = { workspace = true }
-witness = { workspace = true }
 # Shared deps
 tx-planner = { workspace = true }
 types = { workspace = true }

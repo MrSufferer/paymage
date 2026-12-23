@@ -1,14 +1,7 @@
 //! Browser WASM Groth16 prover for the payroll circuit.
 //!
-//! Thin wasm-bindgen wrapper around the circuit-agnostic `prover` and `witness`
-//! crates. Keys (proving key + R1CS) are loaded at runtime from bytes supplied
-//! by the JS host (which caches them in IndexedDB), NOT embedded via
-//! `include_bytes!` — the payroll proving key is ~1 GB and cannot be embedded
-//! in a loadable WASM binary.
-//!
-//! Output is JSON shaped for the dashboard's `toSorobanScVals` serializer:
-//! `{ proof: { a, b, c }, publicInputs: [...] }` where each field is a hex
-//! string of the uncompressed point bytes / field element bytes.
+//! The browser supplies the circuit and proving key at runtime. Verify with
+//! the embedded verification key before returning Soroban proof bytes.
 
 use anyhow::Result;
 use prover::prover::Prover;
@@ -83,15 +76,14 @@ fn inner_generate(
     let mut wc = WitnessCalculator::new(circuit_wasm_bytes, r1cs_bytes)?;
     let witness_bytes = wc.compute_witness(inputs_json)?;
 
-    // 2. Load prover (deserializes the 1 GB PK — this is the expensive step).
     let prover = Prover::new(pk_bytes, r1cs_bytes)?;
-
-    // 3. Generate proof as uncompressed Soroban-ready bytes: [A (64) || B (128)
-    //    || C (64)] = 256 bytes.
-    let proof_uncompressed = prover.prove_bytes_uncompressed(&witness_bytes)?;
-
-    // 4. Extract public inputs (big-endian 32-byte Fr elements).
+    let proof = prover.prove_bytes(&witness_bytes)?;
     let public_inputs_bytes = prover.extract_public_inputs(&witness_bytes)?;
+    anyhow::ensure!(
+        prover.verify(&proof, &public_inputs_bytes)?,
+        "proof verification failed"
+    );
+    let proof_uncompressed = prover.proof_bytes_to_uncompressed(&proof)?;
     let public_inputs_hex = public_inputs_bytes
         .chunks_exact(32)
         .map(|chunk| {

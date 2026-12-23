@@ -1,26 +1,16 @@
-import type { Metadata } from "next";
-import { StellarProvider } from '@/components/providers/StellarProvider';
-import { MonitoringProvider } from '@/components/providers/MonitoringProvider';
-import { Toaster } from "@/components/ui/sonner";
+import "@fontsource-variable/dm-sans";
 import "./globals.css";
-export const metadata: Metadata = {
-  title: "ZK Payroll Dashboard",
-  description: "A zero-knowledge payroll dashboard application.",
-};
+import { Shell } from "@/components/shell";
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export const metadata = {
+  title: "PayMage · Stellar testnet",
+  description: "Private payroll on Stellar testnet.",
+};
+export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <StellarProvider>
-          <MonitoringProvider />
-          {children}
-          <Toaster />
-        </StellarProvider>
+        <Shell>{children}</Shell>
       </body>
     </html>
   );

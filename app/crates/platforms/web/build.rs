@@ -79,8 +79,6 @@ fn main() {
         repo_root.join("deployments/testnet/circuit_keys/policy_tx_2_2_proving_key.bin");
     let disclosure_proving_key_path =
         repo_root.join("deployments/testnet/circuit_keys/selectiveDisclosure_1_proving_key.bin");
-    let payroll_proving_key_path =
-        repo_root.join("deployments/testnet/circuit_keys/payroll_20_proving_key.bin");
 
     let profile = env::var("PROFILE").expect("PROFILE env var is set by Cargo");
     let circuits_out = repo_root.join("target/circuits-artifacts").join(&profile);
@@ -98,48 +96,32 @@ fn main() {
     let disclosure_wasm_path = circuits_out.join("selectiveDisclosure_1.wasm");
     let disclosure_r1cs_path = circuits_out.join("selectiveDisclosure_1.r1cs");
 
-    let payroll_wasm_path = circuits_out.join("payroll_20.wasm");
-    let payroll_r1cs_path = circuits_out.join("payroll_20.r1cs");
-
     println!("cargo:rerun-if-env-changed=PROFILE");
     println!("cargo:rerun-if-changed={}", proving_key_path.display());
     println!(
         "cargo:rerun-if-changed={}",
         disclosure_proving_key_path.display()
     );
-    println!(
-        "cargo:rerun-if-changed={}",
-        payroll_proving_key_path.display()
-    );
     println!("cargo:rerun-if-changed={}", wasm_path.display());
     println!("cargo:rerun-if-changed={}", r1cs_path.display());
     println!("cargo:rerun-if-changed={}", disclosure_wasm_path.display());
     println!("cargo:rerun-if-changed={}", disclosure_r1cs_path.display());
-    println!("cargo:rerun-if-changed={}", payroll_wasm_path.display());
-    println!("cargo:rerun-if-changed={}", payroll_r1cs_path.display());
     println!("cargo:rerun-if-changed=build.rs");
 
     let proving_key_bytes = read_optional_bytes(&proving_key_path, "proving key");
     let disclosure_proving_key_bytes =
         read_optional_bytes(&disclosure_proving_key_path, "disclosure proving key");
-    let payroll_proving_key_bytes =
-        read_optional_bytes(&payroll_proving_key_path, "payroll proving key");
     let wasm_bytes = read_optional_bytes(&wasm_path, "wasm");
     let r1cs_bytes = read_optional_bytes(&r1cs_path, "r1cs");
     let disclosure_wasm_bytes = read_optional_bytes(&disclosure_wasm_path, "disclosure wasm");
     let disclosure_r1cs_bytes = read_optional_bytes(&disclosure_r1cs_path, "disclosure r1cs");
-    let payroll_wasm_bytes = read_optional_bytes(&payroll_wasm_path, "payroll wasm");
-    let payroll_r1cs_bytes = read_optional_bytes(&payroll_r1cs_path, "payroll r1cs");
 
     let proving_key_hash = sha256(&proving_key_bytes);
     let disclosure_proving_key_hash = sha256(&disclosure_proving_key_bytes);
-    let payroll_proving_key_hash = sha256(&payroll_proving_key_bytes);
     let wasm_hash = sha256(&wasm_bytes);
     let r1cs_hash = sha256(&r1cs_bytes);
     let disclosure_wasm_hash = sha256(&disclosure_wasm_bytes);
     let disclosure_r1cs_hash = sha256(&disclosure_r1cs_bytes);
-    let payroll_wasm_hash = sha256(&payroll_wasm_bytes);
-    let payroll_r1cs_hash = sha256(&payroll_r1cs_bytes);
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     write_proving_key_module(
@@ -154,11 +136,6 @@ fn main() {
                 "SELECTIVE_DISCLOSURE_1",
                 &disclosure_proving_key_path,
                 !disclosure_proving_key_bytes.is_empty(),
-            ),
-            (
-                "PAYROLL_20",
-                &payroll_proving_key_path,
-                !payroll_proving_key_bytes.is_empty(),
             ),
         ],
     );
@@ -184,14 +161,6 @@ pub const EXPECTED_SELECTIVE_DISCLOSURE_1_R1CS_SHA256: [u8; 32] = {disclosure_r1
 pub const EXPECTED_SELECTIVE_DISCLOSURE_1_PROVING_KEY_LEN: usize = {disclosure_proving_key_len};
 pub const EXPECTED_SELECTIVE_DISCLOSURE_1_WASM_LEN: usize = {disclosure_wasm_len};
 pub const EXPECTED_SELECTIVE_DISCLOSURE_1_R1CS_LEN: usize = {disclosure_r1cs_len};
-
-pub const EXPECTED_PAYROLL_20_PROVING_KEY_SHA256: [u8; 32] = {payroll_proving_key_hash};
-pub const EXPECTED_PAYROLL_20_WASM_SHA256: [u8; 32] = {payroll_wasm_hash};
-pub const EXPECTED_PAYROLL_20_R1CS_SHA256: [u8; 32] = {payroll_r1cs_hash};
-
-pub const EXPECTED_PAYROLL_20_PROVING_KEY_LEN: usize = {payroll_proving_key_len};
-pub const EXPECTED_PAYROLL_20_WASM_LEN: usize = {payroll_wasm_len};
-pub const EXPECTED_PAYROLL_20_R1CS_LEN: usize = {payroll_r1cs_len};
 ",
         proving_key_hash = fmt_u8_array(&proving_key_hash),
         wasm_hash = fmt_u8_array(&wasm_hash),
@@ -205,12 +174,6 @@ pub const EXPECTED_PAYROLL_20_R1CS_LEN: usize = {payroll_r1cs_len};
         disclosure_proving_key_len = disclosure_proving_key_bytes.len(),
         disclosure_wasm_len = disclosure_wasm_bytes.len(),
         disclosure_r1cs_len = disclosure_r1cs_bytes.len(),
-        payroll_proving_key_hash = fmt_u8_array(&payroll_proving_key_hash),
-        payroll_wasm_hash = fmt_u8_array(&payroll_wasm_hash),
-        payroll_r1cs_hash = fmt_u8_array(&payroll_r1cs_hash),
-        payroll_proving_key_len = payroll_proving_key_bytes.len(),
-        payroll_wasm_len = payroll_wasm_bytes.len(),
-        payroll_r1cs_len = payroll_r1cs_bytes.len(),
     );
 
     fs::write(&out_path, contents)

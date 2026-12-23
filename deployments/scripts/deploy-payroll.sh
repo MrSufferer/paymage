@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
-# Deploy payroll contract to testnet/futurenet with embedded payroll_10_10 VK.
+# Deploy the payroll contract to testnet/futurenet with its two verifiers.
 #
-# IMPORTANT: The payroll contract requires its own Groth16 verifier instance
-# compiled with the PAYROLL circuit's verification key. Do NOT reuse the pool
-# verifier — it embeds a different VK (policy_tx_2_2) and will reject all
-# payroll proofs.
+# IMPORTANT: The payroll contract requires two Groth16 verifier instances of its
+# own, one compiled with the PayrollFund key and one with the PayrollClaim key.
+# Do NOT reuse the pool verifier — it embeds a different VK (policy_tx_2_2).
+# The verifier addresses are fixed at deploy time.
 #
 # Prerequisites:
 #   - stellar CLI 27.0.0+
-#   - Demo circuits and keys built when circuit sources changed:
-#     BUILD_TESTS=1 REGEN_KEYS=1 ONLY_KEY_CIRCUITS=payroll_10_10,payrollWithdraw_10 cargo build -p circuits
+#   - Existing payroll VK JSONs in testdata/ for fresh verifier deployments.
 #
 # Usage:
-#   deployments/scripts/deploy-payroll.sh <network> --deployer <name> --token <address> [--admin <address>] [--budget-cap <stroops>]
+#   deployments/scripts/deploy-payroll.sh <network> --deployer <name> \
+#     [--fund-verifier <id> --claim-verifier <id>] \
+#     [--token-messenger <id> --blend-pool <id>]
 #
-# Networks: testnet, futurenet
+# Supply both verifier IDs to reuse an existing pair. Only testnet has
+# defaults for Circle's TokenMessengerMinter and Blend TestnetV2.
 
 set -euo pipefail
 
@@ -30,23 +32,40 @@ NETWORK="${1:-}"
 shift || true
 
 DEPLOYER=""
-ADMIN=""
-TOKEN=""
-BUDGET_CAP="100000000000"
+FUND_VERIFIER_ID=""
+CLAIM_VERIFIER_ID=""
+TOKEN_MESSENGER=""
+BLEND_POOL=""
+if [[ "$NETWORK" == testnet ]]; then
+  TOKEN_MESSENGER="CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP"
+  BLEND_POOL="CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF"
+fi
 
 while [[ $# -gt 0 ]]; do
+  [[ $# -ge 2 ]] || die "missing value for $1"
   case "$1" in
     --deployer) DEPLOYER="$2"; shift 2 ;;
-    --admin) ADMIN="$2"; shift 2 ;;
-    --token) TOKEN="$2"; shift 2 ;;
-    --budget-cap) BUDGET_CAP="$2"; shift 2 ;;
+    --fund-verifier) FUND_VERIFIER_ID="$2"; shift 2 ;;
+    --claim-verifier) CLAIM_VERIFIER_ID="$2"; shift 2 ;;
+    --token-messenger) TOKEN_MESSENGER="$2"; shift 2 ;;
+    --blend-pool) BLEND_POOL="$2"; shift 2 ;;
     *) die "unknown option: $1" ;;
   esac
 done
 
-[[ -n "$NETWORK" ]] || die "usage: deploy-payroll.sh <network> --deployer <name> --token <address>"
+[[ -n "$NETWORK" ]] || die "usage: deploy-payroll.sh <network> --deployer <name>"
 [[ -n "$DEPLOYER" ]] || die "--deployer required"
-[[ -n "$TOKEN" ]] || die "--token required"
+[[ "$TOKEN_MESSENGER" =~ ^C[A-Z2-7]{55}$ ]] || die "provide a contract ID for --token-messenger"
+[[ "$BLEND_POOL" =~ ^C[A-Z2-7]{55}$ ]] || die "provide a contract ID for --blend-pool"
+if [[ -n "$FUND_VERIFIER_ID" || -n "$CLAIM_VERIFIER_ID" ]]; then
+  [[ "$FUND_VERIFIER_ID" =~ ^C[A-Z2-7]{55}$ && "$CLAIM_VERIFIER_ID" =~ ^C[A-Z2-7]{55}$ ]] \
+    || die "provide contract IDs for both --fund-verifier and --claim-verifier"
+else
+  FUND_VK_JSON="$ROOT_DIR/testdata/payrollFund_5_vk.json"
+  CLAIM_VK_JSON="$ROOT_DIR/testdata/payrollClaim_5_vk.json"
+  [[ -f "$FUND_VK_JSON" ]] || die "missing VK JSON: $FUND_VK_JSON"
+  [[ -f "$CLAIM_VK_JSON" ]] || die "missing VK JSON: $CLAIM_VK_JSON"
+fi
 need stellar
 
 resolve_address() {
@@ -63,9 +82,7 @@ resolve_address() {
 }
 
 DEPLOYER_ADDR="$(resolve_address "$DEPLOYER")"
-ADMIN_ADDR="${ADMIN:-$(resolve_address "$DEPLOYER")}"
 
-VERIFIER_WASM="$WASM_DIR/circom_groth16_verifier.wasm"
 PAYROLL_WASM="$WASM_DIR/payroll.wasm"
 
 step "building payroll contract..."
@@ -77,42 +94,32 @@ stellar contract build \
 
 [[ -f "$PAYROLL_WASM" ]] || die "missing payroll WASM: $PAYROLL_WASM"
 
-PAYROLL_VK_JSON="$ROOT_DIR/testdata/payroll_10_10_vk.json"
-WITHDRAW_VK_JSON="$ROOT_DIR/testdata/payrollWithdraw_10_vk.json"
-[[ -f "$PAYROLL_VK_JSON" ]] || die "missing VK JSON: $PAYROLL_VK_JSON (run BUILD_TESTS=1 REGEN_KEYS=1 cargo build -p circuits first)"
-[[ -f "$WITHDRAW_VK_JSON" ]] || die "missing VK JSON: $WITHDRAW_VK_JSON (run BUILD_TESTS=1 REGEN_KEYS=1 cargo build -p circuits first)"
+# Builds circom-groth16-verifier with the VK in $1, deploys it, prints its id.
+deploy_verifier() {
+  VERIFIER_VK_JSON="$1" stellar contract build \
+    --manifest-path "$ROOT_DIR/Cargo.toml" \
+    --out-dir "$WASM_DIR" \
+    --optimize \
+    --package circom-groth16-verifier >/dev/null
 
-step "building circom-groth16-verifier with payroll_10_10 VK..."
-VERIFIER_VK_JSON="$PAYROLL_VK_JSON" stellar contract build \
-  --manifest-path "$ROOT_DIR/Cargo.toml" \
-  --out-dir "$WASM_DIR" \
-  --optimize \
-  --package circom-groth16-verifier >/dev/null
+  local output id
+  output="$(stellar contract deploy \
+    --wasm "$WASM_DIR/circom_groth16_verifier.wasm" \
+    --source-account "$DEPLOYER" \
+    --network "$NETWORK" 2>&1)"
+  id="$(grep -Eo 'C[A-Z0-9]{55}' <<<"$output" | head -1)"
+  [[ -n "$id" ]] || die "failed to parse verifier contract id"
+  echo "$id"
+}
 
-step "deploying payroll verifier..."
-PAYROLL_VERIFIER_OUTPUT="$(stellar contract deploy \
-  --wasm "$WASM_DIR/circom_groth16_verifier.wasm" \
-  --source-account "$DEPLOYER" \
-  --network "$NETWORK" 2>&1)"
-PAYROLL_VERIFIER_ID="$(grep -Eo 'C[A-Z0-9]{55}' <<<"$PAYROLL_VERIFIER_OUTPUT" | head -1)"
-[[ -n "$PAYROLL_VERIFIER_ID" ]] || die "failed to parse payroll verifier contract id"
-step "payroll verifier: $PAYROLL_VERIFIER_ID"
-
-step "building circom-groth16-verifier with payrollWithdraw_10 VK..."
-VERIFIER_VK_JSON="$WITHDRAW_VK_JSON" stellar contract build \
-  --manifest-path "$ROOT_DIR/Cargo.toml" \
-  --out-dir "$WASM_DIR" \
-  --optimize \
-  --package circom-groth16-verifier >/dev/null
-
-step "deploying withdraw verifier..."
-WITHDRAW_VERIFIER_OUTPUT="$(stellar contract deploy \
-  --wasm "$WASM_DIR/circom_groth16_verifier.wasm" \
-  --source-account "$DEPLOYER" \
-  --network "$NETWORK" 2>&1)"
-WITHDRAW_VERIFIER_ID="$(grep -Eo 'C[A-Z0-9]{55}' <<<"$WITHDRAW_VERIFIER_OUTPUT" | head -1)"
-[[ -n "$WITHDRAW_VERIFIER_ID" ]] || die "failed to parse withdraw verifier contract id"
-step "withdraw verifier: $WITHDRAW_VERIFIER_ID"
+if [[ -z "$FUND_VERIFIER_ID" ]]; then
+  step "deploying fund verifier..."
+  FUND_VERIFIER_ID="$(deploy_verifier "$FUND_VK_JSON")"
+  step "deploying claim verifier..."
+  CLAIM_VERIFIER_ID="$(deploy_verifier "$CLAIM_VK_JSON")"
+fi
+step "fund verifier: $FUND_VERIFIER_ID"
+step "claim verifier: $CLAIM_VERIFIER_ID"
 
 step "deploying payroll with __constructor args..."
 PAYROLL_OUTPUT="$(stellar contract deploy \
@@ -120,26 +127,15 @@ PAYROLL_OUTPUT="$(stellar contract deploy \
   --source-account "$DEPLOYER" \
   --network "$NETWORK" \
   -- \
-  --admin "$ADMIN_ADDR" \
-  --token "$TOKEN" \
-  --verifier "$PAYROLL_VERIFIER_ID" \
-  --employee-root "0" \
-  --budget-cap "$BUDGET_CAP" 2>&1)"
+  --fund_verifier "$FUND_VERIFIER_ID" \
+  --claim_verifier "$CLAIM_VERIFIER_ID" \
+  --token_messenger "$TOKEN_MESSENGER" \
+  --blend_pool "$BLEND_POOL" 2>&1)"
 PAYROLL_ID="$(grep -Eo 'C[A-Z0-9]{55}' <<<"$PAYROLL_OUTPUT" | head -1)"
 [[ -n "$PAYROLL_ID" ]] || die "failed to parse payroll contract id"
 step "payroll: $PAYROLL_ID"
 
-step "wiring withdraw verifier..."
-stellar contract invoke \
-  --id "$PAYROLL_ID" \
-  --source-account "$DEPLOYER" \
-  --network "$NETWORK" \
-  --send yes \
-  -- \
-  set_withdraw_verifier \
-  --verifier "$WITHDRAW_VERIFIER_ID" >/dev/null
-
-PAYROLL_DEPLOY_JSON="{\"network\":\"$NETWORK\",\"deployer\":\"$DEPLOYER_ADDR\",\"admin\":\"$ADMIN_ADDR\",\"payroll_verifier\":\"$PAYROLL_VERIFIER_ID\",\"withdraw_verifier\":\"$WITHDRAW_VERIFIER_ID\",\"payroll\":\"$PAYROLL_ID\",\"token\":\"$TOKEN\",\"budget_cap\":\"$BUDGET_CAP\",\"vk\":\"payroll_10_10 + payrollWithdraw_10\"}"
+PAYROLL_DEPLOY_JSON="{\"network\":\"$NETWORK\",\"deployer\":\"$DEPLOYER_ADDR\",\"fund_verifier\":\"$FUND_VERIFIER_ID\",\"claim_verifier\":\"$CLAIM_VERIFIER_ID\",\"token_messenger\":\"$TOKEN_MESSENGER\",\"blend_pool\":\"$BLEND_POOL\",\"payroll\":\"$PAYROLL_ID\",\"vk\":\"payrollFund_5 + payrollClaim_5\"}"
 
 DEPLOYMENTS_DIR="$ROOT_DIR/deployments/$NETWORK"
 mkdir -p "$DEPLOYMENTS_DIR"
@@ -151,14 +147,8 @@ echo "│                 PAYROLL DEPLOYMENT SUCCESS                   │"
 echo "└─────────────────────────────────────────────────────────────┘"
 echo "  Network:        $NETWORK"
 echo "  Deployer:       $DEPLOYER_ADDR"
-echo "  Admin:          $ADMIN_ADDR"
-echo "  Payroll Verifier:  $PAYROLL_VERIFIER_ID"
-echo "  Withdraw Verifier: $WITHDRAW_VERIFIER_ID"
+echo "  Fund Verifier:  $FUND_VERIFIER_ID"
+echo "  Claim Verifier: $CLAIM_VERIFIER_ID"
+echo "  Token Messenger: $TOKEN_MESSENGER"
+echo "  Blend Pool:     $BLEND_POOL"
 echo "  Payroll:        $PAYROLL_ID"
-echo "  Token:          $TOKEN"
-echo "  Budget Cap:     $BUDGET_CAP"
-echo ""
-echo "  Add to zk-payroll-dashboard .env:"
-echo "  NEXT_PUBLIC_PAYROLL_CONTRACT=$PAYROLL_ID"
-echo "  NEXT_PUBLIC_VERIFIER_CONTRACT=$PAYROLL_VERIFIER_ID"
-echo "  NEXT_PUBLIC_WITHDRAW_VERIFIER_CONTRACT=$WITHDRAW_VERIFIER_ID"

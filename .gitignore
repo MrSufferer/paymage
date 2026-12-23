@@ -53,6 +53,7 @@ contracts/**/test_snapshots
 
 # Tests artefacts
 e2e-tests/test_snapshots/*
+e2e-tests/*/test_snapshots
 
 # App
 node_modules

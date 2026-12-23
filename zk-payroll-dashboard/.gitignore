@@ -58,3 +58,6 @@ GITHUB_ISSUES.md
 pr_review.txt
 tag_issues.js
 .vercel
+
+/test-results/
+/playwright-report/

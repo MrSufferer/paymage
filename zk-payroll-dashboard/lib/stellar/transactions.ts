@@ -23,6 +23,8 @@ type ConfirmOptions = {
   pollMs?: number;
 };
 
+export class TransactionFailed extends Error {}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function waitForSorobanTransaction(
@@ -37,8 +39,10 @@ export async function waitForSorobanTransaction(
       return result;
     }
 
-    if (result.status !== "NOT_FOUND") {
-      throw new Error(`Transaction ${hash} failed with status ${result.status}`);
+    if (result.status === "FAILED") {
+      throw new TransactionFailed(
+        `Transaction ${hash} failed with status ${result.status}`,
+      );
     }
 
     if (attempt < maxAttempts - 1) {
@@ -46,7 +50,9 @@ export async function waitForSorobanTransaction(
     }
   }
 
-  throw new Error(`Transaction ${hash} was not confirmed after ${maxAttempts} attempts`);
+  throw new Error(
+    `Transaction ${hash} was not confirmed after ${maxAttempts} attempts`,
+  );
 }
 
 export async function submitAndConfirmSorobanTransaction<TTransaction>(
@@ -57,13 +63,21 @@ export async function submitAndConfirmSorobanTransaction<TTransaction>(
   const submitResult = await server.sendTransaction(transaction);
 
   if (submitResult.status === "ERROR") {
-    throw new Error(`Transaction submission failed: ${String(submitResult.errorResult ?? "unknown error")}`);
+    throw new Error(
+      "Transaction rejected by Stellar. Refresh the balance and try again.",
+    );
   }
 
   if (!submitResult.hash) {
-    throw new Error(`Transaction submission returned no hash; status=${submitResult.status}`);
+    throw new Error(
+      `Transaction submission returned no hash; status=${submitResult.status}`,
+    );
   }
 
-  const result = await waitForSorobanTransaction(server, submitResult.hash, options);
+  const result = await waitForSorobanTransaction(
+    server,
+    submitResult.hash,
+    options,
+  );
   return { hash: submitResult.hash, result };
 }

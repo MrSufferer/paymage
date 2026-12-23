@@ -38,7 +38,7 @@ pub struct VerificationKey {
 /// Build a [`VerificationKey`] from the compile-time embedded byte constants.
 ///
 /// Used directly in unit tests via [`CircomGroth16Verifier::verify_with_vk`].
-#[cfg(test)]
+#[cfg(all(test, verifier_tests))]
 pub(crate) fn verification_key_from_bytes(
     env: &Env,
     vk_bytes: &VerificationKeyBytes,
@@ -140,5 +140,5 @@ impl CircomGroth16Verifier {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, verifier_tests))]
 mod test;

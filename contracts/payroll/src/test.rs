@@ -1,693 +1,425 @@
-use crate::{Payroll, PayrollClient};
+//! State-logic tests. The verifier is a mock here; the real verifiers and
+//! proofs are exercised by `e2e-tests/payroll`.
+
+use crate::{
+    CctpPayout, Error, MIN_RUN_DURATION, Payout, Payroll, PayrollClient, Run, RunFundedEvent,
+};
 use contract_types::{Groth16Error, Groth16Proof};
 use soroban_sdk::{
-    Address, Bytes, BytesN, Env, IntoVal, U256, Vec, contract, contractimpl,
+    Address, BytesN, Env, Event as _, U256, Vec, contract, contractimpl,
     crypto::bn254::{Bn254Fr, Bn254G1Affine as G1Affine, Bn254G2Affine as G2Affine},
-    testutils::{Address as _, MockAuth, MockAuthContract, MockAuthInvoke},
+    testutils::{Address as _, Events as _, Ledger as _},
+    token::{StellarAssetClient, TokenClient},
+    xdr::ToXdr,
 };
 
-// ─── Mock verifiers ─────────────────────────────────────────────────────────
-
-/// Mock verifier that always returns Ok(true)
+/// Accepts a proof whose `a` is all zeroes and answers `Ok(false)` otherwise.
 #[contract]
-pub struct MockPayrollVerifier;
+pub struct MockVerifier;
 
 #[contractimpl]
-impl MockPayrollVerifier {
+impl MockVerifier {
     pub fn verify(
-        _env: Env,
-        _proof: Groth16Proof,
+        env: Env,
+        proof: Groth16Proof,
         _public_inputs: Vec<Bn254Fr>,
     ) -> Result<bool, Groth16Error> {
-        Ok(true)
+        Ok(proof.a == G1Affine::from_array(&env, &[0u8; 64]))
     }
 }
 
-/// Mock verifier that always returns Ok(false) — proof rejected
-#[contract]
-pub struct MockRejectingVerifier;
+const NOW: u64 = 1_000_000;
+const EXPIRES: u64 = NOW + MIN_RUN_DURATION;
 
-#[contractimpl]
-impl MockRejectingVerifier {
-    pub fn verify(
-        _env: Env,
-        _proof: Groth16Proof,
-        _public_inputs: Vec<Bn254Fr>,
-    ) -> Result<bool, Groth16Error> {
-        Ok(false)
-    }
+struct Setup<'a> {
+    env: Env,
+    client: PayrollClient<'a>,
+    token: Address,
+    employer: Address,
 }
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
+impl Setup<'_> {
+    fn new() -> Self {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(NOW);
 
-fn test_env() -> Env {
-    Env::default()
-}
+        let verifier = env.register(MockVerifier, ());
+        let contract = env.register(
+            Payroll,
+            (
+                verifier.clone(),
+                verifier,
+                Address::generate(&env),
+                Address::generate(&env),
+            ),
+        );
+        let client = PayrollClient::new(&env, &contract);
+        let token = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+        let employer = Address::generate(&env);
+        StellarAssetClient::new(&env, &token).mint(&employer, &1_000);
 
-fn register_payroll(env: &Env) -> (Address, Address, PayrollClient<'_>) {
-    let admin = env.register(MockAuthContract, ());
-    let token = Address::generate(env);
-    let verifier = Address::generate(env);
-    let employee_root = U256::from_u32(env, 42);
-    let budget_cap = U256::from_u32(env, 1_000_000);
-
-    let contract_addr = env.register(
-        Payroll,
-        (admin.clone(), token, verifier, employee_root, budget_cap),
-    );
-    let client = PayrollClient::new(env, &contract_addr);
-
-    (admin, contract_addr, client)
-}
-
-/// Set up a payroll contract with a real mock verifier that returns Ok(true).
-fn register_with_mock_verifier(env: &Env) -> (Address, Address, Address, PayrollClient<'_>) {
-    let admin = Address::generate(env);
-    let token = env.register(MockToken, ());
-    let verifier = env.register(MockPayrollVerifier, ());
-    let employee_root = U256::from_u32(env, 42);
-    let budget_cap = U256::from_u32(env, 1_000_000);
-
-    let contract_addr = env.register(
-        Payroll,
-        (
-            admin.clone(),
+        Setup {
+            env,
+            client,
             token,
-            verifier.clone(),
-            employee_root,
-            budget_cap,
-        ),
-    );
-    let client = PayrollClient::new(env, &contract_addr);
-
-    (admin, contract_addr, verifier, client)
-}
-
-/// Convert a U256 to a Bn254Fr field element (big-endian bytes).
-fn fr_from_u256(env: &Env, value: &U256) -> Bn254Fr {
-    let mut buf = [0u8; 32];
-    value.to_be_bytes().copy_into_slice(&mut buf);
-    Bn254Fr::from_bytes(BytesN::from_array(env, &buf))
-}
-
-/// Build a mock Groth16 proof (all-zero points — valid structure, not
-/// cryptographically valid).
-fn mk_mock_groth16_proof(env: &Env) -> Groth16Proof {
-    Groth16Proof {
-        a: G1Affine::from_array(env, &[0u8; 64]),
-        b: G2Affine::from_array(env, &[0u8; 128]),
-        c: G1Affine::from_array(env, &[0u8; 64]),
-    }
-}
-
-/// Build default public inputs for run_payroll: [employeeRoot,
-/// totalPayrollAmount, payrollPeriodId].
-fn default_public_inputs(
-    env: &Env,
-    employee_root: u32,
-    total_amount: u32,
-    period_id: u32,
-) -> Vec<Bn254Fr> {
-    let mut inputs: Vec<Bn254Fr> = Vec::new(env);
-    inputs.push_back(fr_from_u256(env, &U256::from_u32(env, employee_root)));
-    inputs.push_back(fr_from_u256(env, &U256::from_u32(env, total_amount)));
-    inputs.push_back(fr_from_u256(env, &U256::from_u32(env, period_id)));
-    inputs
-}
-
-// ─── Mock token contract ────────────────────────────────────────────────────
-
-/// Minimal mock token that accepts transfer() calls (no-op).
-#[contract]
-pub struct MockToken;
-
-#[contractimpl]
-impl MockToken {
-    pub fn transfer(_env: Env, _from: Address, _to: Address, _amount: i128) {}
-
-    pub fn balance_of(_env: Env, _id: Address) -> i128 {
-        0
+            employer,
+        }
     }
 
-    pub fn total_supply(_env: Env) -> i128 {
-        0
+    fn proof(&self, accepted: bool) -> Groth16Proof {
+        let byte = u8::from(!accepted);
+        Groth16Proof {
+            a: G1Affine::from_array(&self.env, &[byte; 64]),
+            b: G2Affine::from_array(&self.env, &[0u8; 128]),
+            c: G1Affine::from_array(&self.env, &[0u8; 64]),
+        }
+    }
+
+    fn field(&self, value: u32) -> U256 {
+        U256::from_u32(&self.env, value)
+    }
+
+    fn modulus(&self) -> U256 {
+        U256::from_parts(
+            &self.env,
+            0x30644e72e131a029,
+            0xb85045b68181585d,
+            0x2833e84879b97091,
+            0x43e1f593f0000001,
+        )
+    }
+
+    fn fund(&self, total: i128) -> u64 {
+        self.client.fund(
+            &self.employer,
+            &self.token,
+            &self.proof(true),
+            &self.field(7),
+            &total,
+            &EXPIRES,
+            &false,
+        )
+    }
+
+    fn try_claim(&self, run_id: u64, nullifier: &U256, amount: i128) -> Result<(), Error> {
+        let payout = Payout::Stellar(Address::generate(&self.env));
+        match self
+            .client
+            .try_claim(&run_id, &self.proof(true), nullifier, &amount, &0, &payout)
+        {
+            Ok(Ok(())) => Ok(()),
+            Err(Ok(error)) => Err(error),
+            other => panic!("unexpected claim result: {other:?}"),
+        }
+    }
+
+    fn balance(&self, of: &Address) -> i128 {
+        TokenClient::new(&self.env, &self.token).balance(of)
     }
 }
 
 #[test]
-fn test_init_sets_admin_and_config() {
-    let env = test_env();
-    let (_admin, _contract_addr, client) = register_payroll(&env);
+fn fund_stores_run_takes_tokens_and_emits_event() {
+    let s = Setup::new();
+    let run_id = s.client.run_id(&s.employer, &s.field(7));
+    assert_eq!(s.fund(100), run_id);
 
-    assert_eq!(client.get_employee_root(), U256::from_u32(&env, 42));
-    assert_eq!(client.get_budget_cap(), U256::from_u32(&env, 1_000_000));
-    // init itself doesn't require auth — require_auth is called in admin
-    // methods
-}
-
-#[test]
-fn test_set_employee_root_emits_event() {
-    let env = test_env();
-    let (admin, contract_addr, client) = register_payroll(&env);
-
-    let new_root = U256::from_u32(&env, 99);
-    client
-        .mock_auths(&[MockAuth {
-            address: &admin,
-            invoke: &MockAuthInvoke {
-                contract: &contract_addr,
-                fn_name: "set_employee_root",
-                args: (new_root.clone(),).into_val(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .set_employee_root(&new_root);
-
-    assert_eq!(client.get_employee_root(), new_root);
-}
-
-#[test]
-fn test_set_budget_cap_emits_event() {
-    let env = test_env();
-    let (admin, contract_addr, client) = register_payroll(&env);
-
-    let new_cap = U256::from_u32(&env, 5_000_000);
-    client
-        .mock_auths(&[MockAuth {
-            address: &admin,
-            invoke: &MockAuthInvoke {
-                contract: &contract_addr,
-                fn_name: "set_budget_cap",
-                args: (new_cap.clone(),).into_val(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .set_budget_cap(&new_cap);
-
-    assert_eq!(client.get_budget_cap(), new_cap);
-}
-
-#[test]
-fn test_auditor_grant_and_revoke() {
-    let env = test_env();
-    let (admin, contract_addr, client) = register_payroll(&env);
-
-    let auditor = Address::generate(&env);
-    let view_key = Bytes::from_array(&env, &[0xAB; 32]);
-
-    // Grant auditor access (admin call)
-    client
-        .mock_auths(&[MockAuth {
-            address: &admin,
-            invoke: &MockAuthInvoke {
-                contract: &contract_addr,
-                fn_name: "set_view_key_for_auditor",
-                args: (&auditor, &view_key).into_val(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .set_view_key_for_auditor(&auditor, &view_key);
-
-    // Verify auditor is active
-    assert!(client.is_auditor(&auditor));
-
-    // Retrieve view key (no auth required)
-    let retrieved = client.get_view_key(&auditor);
-    assert_eq!(retrieved, view_key);
-
-    // Revoke auditor (admin call)
-    client
-        .mock_auths(&[MockAuth {
-            address: &admin,
-            invoke: &MockAuthInvoke {
-                contract: &contract_addr,
-                fn_name: "revoke_auditor",
-                args: (auditor.clone(),).into_val(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .revoke_auditor(&auditor);
-    assert!(!client.is_auditor(&auditor));
-
-    // Revoked auditor cannot get view key
-    let result = client.try_get_view_key(&auditor);
-    assert!(result.is_err());
-}
-
-#[test]
-fn test_get_view_key_returns_error_for_unknown_auditor() {
-    let env = test_env();
-    let (_, _, client) = register_payroll(&env);
-
-    let unknown = Address::generate(&env);
-    let result = client.try_get_view_key(&unknown);
-    assert!(result.is_err());
-}
-
-#[test]
-fn test_get_view_key_returns_error_for_revoked_auditor() {
-    let env = test_env();
-    let (admin, contract_addr, client) = register_payroll(&env);
-
-    let auditor = Address::generate(&env);
-    let view_key = Bytes::from_array(&env, &[0xCD; 32]);
-
-    // Grant and revoke
-    client
-        .mock_auths(&[MockAuth {
-            address: &admin,
-            invoke: &MockAuthInvoke {
-                contract: &contract_addr,
-                fn_name: "set_view_key_for_auditor",
-                args: (&auditor, &view_key).into_val(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .set_view_key_for_auditor(&auditor, &view_key);
-
-    client
-        .mock_auths(&[MockAuth {
-            address: &admin,
-            invoke: &MockAuthInvoke {
-                contract: &contract_addr,
-                fn_name: "revoke_auditor",
-                args: (auditor.clone(),).into_val(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .revoke_auditor(&auditor);
-
-    let result = client.try_get_view_key(&auditor);
-    assert!(result.is_err());
-}
-
-// ─── run_payroll tests (T2.5–T2.12) ────────────────────────────────────────
-
-/// T2.5: Valid Groth16 proof passes run_payroll — period stored, event emitted.
-#[test]
-fn test_run_payroll_success_with_mock_verifier() {
-    let env = test_env();
-    env.mock_all_auths();
-    let (_admin, _contract_addr, _verifier, client) = register_with_mock_verifier(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    let period_id = 1u32;
-    let total_amount = 500_000u32;
-    let public_inputs = default_public_inputs(&env, 42, total_amount, period_id);
-    let commitment_id = U256::from_u32(&env, 1);
-    let ipfs_cid = Bytes::from_array(&env, b"QmTest");
-    let ipfs_cids: Vec<(U256, Bytes)> = {
-        let mut v: Vec<(U256, Bytes)> = Vec::new(&env);
-        v.push_back((commitment_id, ipfs_cid));
-        v
+    let event = RunFundedEvent {
+        run_id,
+        employer: s.employer.clone(),
+        token: s.token.clone(),
+        notes_root: s.field(7),
+        total: 100,
+        expires_at: EXPIRES,
+        earn: false,
     };
-
-    client.run_payroll(&proof, &public_inputs, &ipfs_cids);
-
-    let period = client.get_current_period();
-    assert_eq!(period, 1);
-    let (root, amount, count) = client
-        .get_payroll_period(&1u64)
-        .expect("period 1 should exist");
-    assert_eq!(root, U256::from_u32(&env, 42));
-    assert_eq!(amount, U256::from_u32(&env, total_amount));
-    assert_eq!(count, 1);
-}
-
-/// T2.6: Budget exceeded — public_inputs[1] > budgetCap → BudgetExceeded.
-#[test]
-fn test_run_payroll_rejects_budget_exceeded() {
-    let env = test_env();
-    env.mock_all_auths();
-    let (_admin, _contract_addr, _verifier, client) = register_with_mock_verifier(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    let total_amount = 2_000_000u32; // > budget_cap (1_000_000)
-    let public_inputs = default_public_inputs(&env, 42, total_amount, 1);
-    let ipfs_cids: Vec<(U256, Bytes)> = Vec::new(&env);
-
-    let result = client.try_run_payroll(&proof, &public_inputs, &ipfs_cids);
-    assert!(result.is_err());
-}
-
-/// T2.7: Fake proof — mock verifier returns false → ProofVerificationFailed.
-#[test]
-fn test_run_payroll_rejects_fake_proof() {
-    let env = test_env();
-    env.mock_all_auths();
-
-    let admin = Address::generate(&env);
-    let token = env.register(MockToken, ());
-    let verifier = env.register(MockRejectingVerifier, ());
-    let employee_root = U256::from_u32(&env, 42);
-    let budget_cap = U256::from_u32(&env, 1_000_000);
-
-    let contract_addr = env.register(
-        Payroll,
-        (admin.clone(), token, verifier, employee_root, budget_cap),
-    );
-    let client = PayrollClient::new(&env, &contract_addr);
-
-    let proof = mk_mock_groth16_proof(&env);
-    let public_inputs = default_public_inputs(&env, 42, 500_000, 1);
-    let ipfs_cids: Vec<(U256, Bytes)> = Vec::new(&env);
-
-    let result = client.try_run_payroll(&proof, &public_inputs, &ipfs_cids);
-    assert!(result.is_err());
-}
-
-/// T2.8: Wrong employeeRoot in public inputs → ProofVerificationFailed.
-#[test]
-fn test_run_payroll_rejects_wrong_employee_root() {
-    let env = test_env();
-    env.mock_all_auths();
-    let (_admin, _contract_addr, _verifier, client) = register_with_mock_verifier(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    let public_inputs = default_public_inputs(&env, 99, 500_000, 1); // root=99 ≠ stored 42
-    let ipfs_cids: Vec<(U256, Bytes)> = Vec::new(&env);
-
-    let result = client.try_run_payroll(&proof, &public_inputs, &ipfs_cids);
-    assert!(result.is_err());
-}
-
-/// T2.9: Non-canonical public input (full 0xFF) → NonCanonicalInput or
-/// ProofVerificationFailed.
-#[test]
-fn test_run_payroll_rejects_non_canonical_input() {
-    let env = test_env();
-    env.mock_all_auths();
-    let (_admin, _contract_addr, _verifier, client) = register_with_mock_verifier(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    // Use a U256 that is > BN254 modulus (all 0xFF bytes)
-    let non_canonical = fr_from_u256(
-        &env,
-        &U256::from_be_bytes(&env, &Bytes::from_array(&env, &[0xFFu8; 32])),
-    );
-    let mut public_inputs: Vec<Bn254Fr> = Vec::new(&env);
-    public_inputs.push_back(non_canonical); // employeeRoot
-    public_inputs.push_back(fr_from_u256(&env, &U256::from_u32(&env, 500_000)));
-    public_inputs.push_back(fr_from_u256(&env, &U256::from_u32(&env, 1)));
-
-    let ipfs_cids: Vec<(U256, Bytes)> = Vec::new(&env);
-
-    let result = client.try_run_payroll(&proof, &public_inputs, &ipfs_cids);
-    // Either the field element gets reduced (becomes != stored root →
-    // ProofVerificationFailed) or the contract rejects it as NonCanonicalInput
-    assert!(result.is_err());
-}
-
-/// T2.10: Unauthorized caller → NotAuthorized.
-#[test]
-fn test_run_payroll_rejects_unauthorized_caller() {
-    let env = test_env();
-    let (_admin, _contract_addr, client) = register_payroll(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    let public_inputs = default_public_inputs(&env, 42, 500_000, 1);
-    let ipfs_cids: Vec<(U256, Bytes)> = Vec::new(&env);
-
-    // Call without setting up mock_auths — admin (MockAuthContract) won't
-    // authorize
-    let result = client.try_run_payroll(&proof, &public_inputs, &ipfs_cids);
-    assert!(result.is_err());
-}
-
-/// T2.11: Amount bound to proof — no separate caller-supplied amount arg.
-#[test]
-fn test_run_payroll_amount_bound_to_proof() {
-    let env = test_env();
-    env.mock_all_auths();
-    let (_admin, _contract_addr, _verifier, client) = register_with_mock_verifier(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    let total_amount = 777_777u32;
-    let public_inputs = default_public_inputs(&env, 42, total_amount, 1);
-    let ipfs_cids: Vec<(U256, Bytes)> = Vec::new(&env);
-
-    client.run_payroll(&proof, &public_inputs, &ipfs_cids);
-
-    let (_root, amount, _count) = client
-        .get_payroll_period(&1u64)
-        .expect("period 1 should exist");
-    // The stored amount must equal public_inputs[1], NOT a caller-supplied
-    // separate arg
     assert_eq!(
-        amount,
-        U256::from_u32(&env, total_amount),
-        "stored total_amount must equal public_inputs[1] (proof-bound)"
+        s.env.events().all().filter_by_contract(&s.client.address),
+        [event.to_xdr(&s.env, &s.client.address)]
     );
+    assert_eq!(s.env.auths().first().expect("auth").0, s.employer);
+
+    assert_eq!(
+        s.client.get_run(&run_id),
+        Run {
+            employer: s.employer.clone(),
+            token: s.token.clone(),
+            notes_root: s.field(7),
+            total: 100,
+            claimed: 0,
+            expires_at: EXPIRES,
+            earn: false,
+            shares: 0,
+            reclaimed: false,
+        }
+    );
+    assert_eq!(s.balance(&s.client.address), 100);
+    assert_eq!(s.balance(&s.employer), 900);
+
+    assert_eq!(
+        s.client.try_fund(
+            &s.employer,
+            &s.token,
+            &s.proof(true),
+            &s.field(7),
+            &100,
+            &EXPIRES,
+            &false
+        ),
+        Err(Ok(Error::RunExists))
+    );
+    assert_eq!(s.balance(&s.employer), 900);
+    assert_eq!(s.client.get_run(&run_id).total, 100);
 }
 
-/// T2.12: Duplicate commitmentId → DuplicateCommitment.
 #[test]
-fn test_run_payroll_rejects_duplicate_commitment() {
-    let env = test_env();
-    env.mock_all_auths();
-    let (_admin, _contract_addr, _verifier, client) = register_with_mock_verifier(&env);
+fn run_ids_are_known_before_funding_in_either_order() {
+    let fund_both = |reverse: bool| {
+        let s = Setup::new();
+        let other = Address::generate(&s.env);
+        StellarAssetClient::new(&s.env, &s.token).mint(&other, &100);
+        let root = s.field(7);
+        let a = s.client.run_id(&s.employer, &root);
+        let b = s.client.run_id(&other, &root);
+        assert_ne!(a, b);
+        assert_ne!(a, s.client.run_id(&s.employer, &s.field(8)));
+        let xdr = (s.client.address.clone(), s.employer.clone(), root.clone()).to_xdr(&s.env);
+        assert_eq!(a.to_be_bytes(), s.env.crypto().sha256(&xdr).to_array()[..8]);
 
-    let proof = mk_mock_groth16_proof(&env);
-    let public_inputs = default_public_inputs(&env, 42, 500_000, 1);
-    let commitment_id = U256::from_u32(&env, 100);
-    let ipfs_cid = Bytes::from_array(&env, b"QmTest123");
-    let ipfs_cids: Vec<(U256, Bytes)> = {
-        let mut v: Vec<(U256, Bytes)> = Vec::new(&env);
-        v.push_back((commitment_id.clone(), ipfs_cid.clone()));
-        v.push_back((commitment_id.clone(), ipfs_cid));
-        v
+        let mut funds = [(&s.employer, a), (&other, b)];
+        if reverse {
+            funds.reverse();
+        }
+        for (employer, expected) in funds {
+            assert_eq!(s.client.try_get_run(&expected), Err(Ok(Error::RunNotFound)));
+            let id = s.client.fund(
+                employer,
+                &s.token,
+                &s.proof(true),
+                &root,
+                &100,
+                &EXPIRES,
+                &false,
+            );
+            assert_eq!(id, expected);
+        }
+        for (employer, expected) in funds {
+            assert_eq!(s.client.run_id(employer, &root), expected);
+            assert_eq!(&s.client.get_run(&expected).employer, employer);
+        }
+        (a, b)
     };
-
-    let result = client.try_run_payroll(&proof, &public_inputs, &ipfs_cids);
-    assert!(result.is_err());
+    assert_eq!(fund_both(false), fund_both(true));
 }
 
-/// T2.12b: Duplicate commitmentId across periods — also rejected.
 #[test]
-fn test_run_payroll_rejects_duplicate_commitment_across_periods() {
-    let env = test_env();
-    env.mock_all_auths();
-    let (_admin, _contract_addr, _verifier, client) = register_with_mock_verifier(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    let commitment_id = U256::from_u32(&env, 200);
-    let ipfs_cid = Bytes::from_array(&env, b"QmUnique");
-
-    // First payroll — succeeds
-    let ipfs_cids1: Vec<(U256, Bytes)> = {
-        let mut v: Vec<(U256, Bytes)> = Vec::new(&env);
-        v.push_back((commitment_id.clone(), ipfs_cid.clone()));
-        v
-    };
-    client.run_payroll(
-        &proof,
-        &default_public_inputs(&env, 42, 500_000, 1),
-        &ipfs_cids1,
-    );
-
-    // Second payroll with same commitment_id — must fail
-    let ipfs_cids2: Vec<(U256, Bytes)> = {
-        let mut v: Vec<(U256, Bytes)> = Vec::new(&env);
-        v.push_back((commitment_id.clone(), ipfs_cid.clone()));
-        v
-    };
-    let result = client.try_run_payroll(
-        &proof,
-        &default_public_inputs(&env, 42, 500_000, 2),
-        &ipfs_cids2,
+fn fund_requires_employer_auth() {
+    let s = Setup::new();
+    s.env.set_auths(&[]);
+    let result = s.client.try_fund(
+        &s.employer,
+        &s.token,
+        &s.proof(true),
+        &s.field(7),
+        &100,
+        &EXPIRES,
+        &false,
     );
     assert!(result.is_err());
+    let id = s.client.run_id(&s.employer, &s.field(7));
+    assert_eq!(s.client.try_get_run(&id), Err(Ok(Error::RunNotFound)));
+    assert_eq!(s.balance(&s.employer), 1_000);
 }
 
-// ─── Withdraw tests (T2.13–T2.17) ──────────────────────────────────────
+#[test]
+fn fund_rejects_bad_arguments() {
+    let s = Setup::new();
+    let fund = |proof: Groth16Proof, root: U256, total: i128, expires_at: u64| {
+        s.client.try_fund(
+            &s.employer,
+            &s.token,
+            &proof,
+            &root,
+            &total,
+            &expires_at,
+            &false,
+        )
+    };
 
-/// Helper: register payroll with a withdraw mock verifier and run an initial
-/// payroll. Returns (env, client, withdrawal_addr) where the payroll has period
-/// 1 active.
-fn register_and_run_payroll_with_withdraw_verifier(env: &Env) -> (Address, PayrollClient<'_>) {
-    env.mock_all_auths();
-    let admin = Address::generate(env);
-    let token = env.register(MockToken, ());
-    let payroll_verifier = env.register(MockPayrollVerifier, ());
-    let withdraw_verifier = env.register(MockPayrollVerifier, ()); // Same mock, different VK concept
-    let employee_root = U256::from_u32(env, 42);
-    let budget_cap = U256::from_u32(env, 1_000_000);
+    for total in [0, -1, i128::MIN] {
+        assert_eq!(
+            fund(s.proof(true), s.field(7), total, EXPIRES),
+            Err(Ok(Error::InvalidAmount))
+        );
+    }
+    assert_eq!(
+        s.client.try_fund(
+            &s.employer,
+            &s.token,
+            &s.proof(true),
+            &s.field(7),
+            &i128::MAX,
+            &EXPIRES,
+            &true,
+        ),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(
+        fund(s.proof(true), s.modulus(), 100, EXPIRES),
+        Err(Ok(Error::NonCanonicalInput))
+    );
+    assert_eq!(
+        fund(s.proof(true), s.field(7), 100, EXPIRES - 1),
+        Err(Ok(Error::ExpiryTooSoon))
+    );
+    assert_eq!(
+        fund(s.proof(false), s.field(7), 100, EXPIRES),
+        Err(Ok(Error::ProofVerificationFailed))
+    );
+    assert_eq!(
+        s.client.try_run_id(&s.employer, &s.modulus()),
+        Err(Ok(Error::NonCanonicalInput))
+    );
+    let id = s.client.run_id(&s.employer, &s.field(7));
+    assert_eq!(s.client.try_get_run(&id), Err(Ok(Error::RunNotFound)));
+    assert_eq!(s.balance(&s.employer), 1_000);
+}
 
-    let contract_addr = env.register(
+#[test]
+fn claim_pays_once_and_never_more_than_total() {
+    let s = Setup::new();
+    let run = s.fund(100);
+    let nullifier = s.field(1);
+    let recipient = Address::generate(&s.env);
+    let payout = Payout::Stellar(recipient.clone());
+    assert!(!s.client.is_spent(&run, &nullifier));
+
+    s.client
+        .claim(&run, &s.proof(true), &nullifier, &60, &0, &payout);
+
+    assert!(s.client.is_spent(&run, &nullifier));
+    assert_eq!(s.balance(&recipient), 60);
+    assert_eq!(s.client.get_run(&run).claimed, 60);
+    assert_eq!(s.try_claim(run, &nullifier, 1), Err(Error::AlreadyClaimed));
+    assert_eq!(s.try_claim(run, &s.field(2), 41), Err(Error::ExceedsTotal));
+    assert_eq!(
+        s.try_claim(run, &s.field(2), i128::MAX),
+        Err(Error::ExceedsTotal)
+    );
+    assert_eq!(s.try_claim(run, &s.field(2), 40), Ok(()));
+    assert_eq!(s.balance(&s.client.address), 0);
+}
+
+#[test]
+fn claim_rejects_bad_arguments() {
+    let s = Setup::new();
+    let run = s.fund(100);
+    let payout = Payout::Stellar(Address::generate(&s.env));
+    let claim = |proof: Groth16Proof, nullifier: U256, amount: i128, unlock_at: u64| {
+        s.client
+            .try_claim(&run, &proof, &nullifier, &amount, &unlock_at, &payout)
+    };
+
+    for amount in [0, -1] {
+        assert_eq!(
+            claim(s.proof(true), s.field(1), amount, 0),
+            Err(Ok(Error::InvalidAmount))
+        );
+    }
+    assert_eq!(
+        claim(s.proof(true), s.modulus(), 1, 0),
+        Err(Ok(Error::NonCanonicalInput))
+    );
+    assert_eq!(
+        claim(s.proof(true), s.field(1), 1, NOW + 1),
+        Err(Ok(Error::NoteLocked))
+    );
+    assert_eq!(
+        claim(s.proof(false), s.field(1), 1, 0),
+        Err(Ok(Error::ProofVerificationFailed))
+    );
+    assert_eq!(s.try_claim(9, &s.field(1), 1), Err(Error::RunNotFound));
+    assert!(!s.client.is_spent(&run, &s.field(1)));
+    assert_eq!(s.client.get_run(&run).claimed, 0);
+
+    // Unlock time is inclusive, expiry is exclusive.
+    assert_eq!(claim(s.proof(true), s.field(1), 1, NOW), Ok(Ok(())));
+    s.env.ledger().set_timestamp(EXPIRES);
+    assert_eq!(s.try_claim(run, &s.field(2), 1), Err(Error::RunExpired));
+}
+
+#[test]
+fn cctp_rejects_dust_and_zero_recipient() {
+    let s = Setup::new();
+    let run = s.fund(100);
+    let nullifier = s.field(1);
+    let claim = |amount, byte| {
+        let payout = Payout::Cctp(CctpPayout {
+            domain: 6,
+            recipient: BytesN::from_array(&s.env, &[byte; 32]),
+        });
+        s.client
+            .try_claim(&run, &s.proof(true), &nullifier, &amount, &0, &payout)
+    };
+    assert_eq!(claim(11, 1), Err(Ok(Error::AmountNotBurnable)));
+    assert_eq!(claim(10, 0), Err(Ok(Error::ZeroRecipient)));
+    assert!(!s.client.is_spent(&run, &nullifier));
+    assert_eq!(s.client.get_run(&run).claimed, 0);
+    assert_eq!(s.balance(&s.client.address), 100);
+}
+
+#[test]
+fn reclaim_returns_the_rest_once_after_expiry() {
+    let s = Setup::new();
+    let run = s.fund(100);
+    assert_eq!(s.try_claim(run, &s.field(1), 60), Ok(()));
+
+    s.env.ledger().set_timestamp(EXPIRES - 1);
+    assert_eq!(s.client.try_reclaim(&run), Err(Ok(Error::RunNotExpired)));
+
+    // Anyone may call: no auth is needed.
+    s.env.ledger().set_timestamp(EXPIRES);
+    s.env.set_auths(&[]);
+    s.client.reclaim(&run);
+    assert!(s.client.get_run(&run).reclaimed);
+    assert_eq!(s.client.get_run(&run).claimed, 60);
+    assert_eq!(s.balance(&s.employer), 940);
+    assert_eq!(s.balance(&s.client.address), 0);
+    assert_eq!(s.client.try_reclaim(&run), Err(Ok(Error::NothingToReclaim)));
+    assert_eq!(s.client.try_reclaim(&9), Err(Ok(Error::RunNotFound)));
+}
+
+#[test]
+fn payout_hash_depends_on_contract_run_and_recipient() {
+    let s = Setup::new();
+    let alice = Payout::Stellar(Address::generate(&s.env));
+    let bob = Payout::Stellar(Address::generate(&s.env));
+    let hash = s.client.payout_hash(&0, &alice);
+
+    assert_eq!(hash, s.client.payout_hash(&0, &alice));
+    assert_ne!(hash, s.client.payout_hash(&1, &alice));
+    assert_ne!(hash, s.client.payout_hash(&0, &bob));
+    assert!(hash < s.modulus());
+
+    let verifier = s.env.register(MockVerifier, ());
+    let other = s.env.register(
         Payroll,
         (
-            admin.clone(),
-            token,
-            payroll_verifier,
-            employee_root,
-            budget_cap,
+            verifier.clone(),
+            verifier,
+            Address::generate(&s.env),
+            Address::generate(&s.env),
         ),
     );
-    let client = PayrollClient::new(env, &contract_addr);
-
-    // Set withdraw verifier
-    client.set_withdraw_verifier(&withdraw_verifier);
-
-    // Run payroll to create period 1 with commitment_root = 42.
-    // Include a commitment record (id=1) so withdraw tests can verify it.
-    let proof = mk_mock_groth16_proof(env);
-    let public_inputs = default_public_inputs(env, 42, 500_000, 1);
-    let commitment_id = U256::from_u32(env, 1);
-    let ipfs_cid = Bytes::from_array(env, b"QmTestWithdraw");
-    let ipfs_cids: Vec<(U256, Bytes)> = {
-        let mut v: Vec<(U256, Bytes)> = Vec::new(env);
-        v.push_back((commitment_id, ipfs_cid));
-        v
-    };
-    client.run_payroll(&proof, &public_inputs, &ipfs_cids);
-
-    (contract_addr, client)
-}
-
-/// Build withdraw public inputs: [commitmentRoot, commitmentId, nullifier,
-/// salaryAmount]
-fn withdraw_public_inputs(
-    env: &Env,
-    commitment_root: u32,
-    commitment_id: u32,
-    nullifier: u32,
-    salary_amount: u32,
-) -> Vec<Bn254Fr> {
-    let mut inputs: Vec<Bn254Fr> = Vec::new(env);
-    inputs.push_back(fr_from_u256(env, &U256::from_u32(env, commitment_root)));
-    inputs.push_back(fr_from_u256(env, &U256::from_u32(env, commitment_id)));
-    inputs.push_back(fr_from_u256(env, &U256::from_u32(env, nullifier)));
-    inputs.push_back(fr_from_u256(env, &U256::from_u32(env, salary_amount)));
-    inputs
-}
-
-/// T2.13: Valid withdrawal — proof passes, nullifier marked spent, event
-/// emitted.
-#[test]
-fn test_withdraw_success() {
-    let env = test_env();
-    let (_contract_addr, client) = register_and_run_payroll_with_withdraw_verifier(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    let nullifier = 100_001u32;
-    let pub_inputs = withdraw_public_inputs(&env, 42, 1, nullifier, 500_000);
-    let recipient = Address::generate(&env);
-
-    client.withdraw(&proof, &pub_inputs, &recipient);
-
-    // Nullifier should be marked as spent
-    assert!(client.is_nullifier_spent(&U256::from_u32(&env, nullifier)));
-    // Period should still be accessible
-    let (root, amount, count) = client.get_payroll_period(&1u64).expect("period 1 exists");
-    assert_eq!(root, U256::from_u32(&env, 42));
-    assert_eq!(amount, U256::from_u32(&env, 500_000));
-    assert_eq!(count, 1); // 1 commitment record was stored
-}
-
-/// T2.14: Double-spend — same nullifier submitted twice →
-/// NullifierAlreadySpent.
-#[test]
-fn test_withdraw_rejects_double_spend() {
-    let env = test_env();
-    let (_contract_addr, client) = register_and_run_payroll_with_withdraw_verifier(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    let nullifier = 200_002u32;
-    let pub_inputs = withdraw_public_inputs(&env, 42, 1, nullifier, 500_000);
-    let recipient = Address::generate(&env);
-
-    // First withdrawal succeeds
-    client.withdraw(&proof, &pub_inputs, &recipient);
-
-    // Second withdrawal with same nullifier must fail
-    let result = client.try_withdraw(&proof, &pub_inputs, &recipient);
-    assert!(result.is_err());
-}
-
-/// T2.15: Wrong commitment root (not a known period) → PeriodNotInitialized.
-#[test]
-fn test_withdraw_rejects_wrong_root() {
-    let env = test_env();
-    let (_contract_addr, client) = register_and_run_payroll_with_withdraw_verifier(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    // commitment_root = 999 — no period has this root
-    let pub_inputs = withdraw_public_inputs(&env, 999, 1, 300_003, 500_000);
-    let recipient = Address::generate(&env);
-
-    let result = client.try_withdraw(&proof, &pub_inputs, &recipient);
-    assert!(result.is_err());
-}
-
-/// T2.16: Fake proof — failing mock verifier → ProofVerificationFailed.
-#[test]
-fn test_withdraw_rejects_fake_proof() {
-    let env = test_env();
-    env.mock_all_auths();
-
-    let admin = Address::generate(&env);
-    let token = env.register(MockToken, ());
-    let payroll_verifier = env.register(MockPayrollVerifier, ());
-    let withdraw_verifier = env.register(MockRejectingVerifier, ());
-    let employee_root = U256::from_u32(&env, 42);
-    let budget_cap = U256::from_u32(&env, 1_000_000);
-
-    let contract_addr = env.register(
-        Payroll,
-        (admin, token, payroll_verifier, employee_root, budget_cap),
+    assert_ne!(
+        hash,
+        PayrollClient::new(&s.env, &other).payout_hash(&0, &alice)
     );
-    let client = PayrollClient::new(&env, &contract_addr);
-    client.set_withdraw_verifier(&withdraw_verifier);
-
-    let proof = mk_mock_groth16_proof(&env);
-    let pub_inputs = withdraw_public_inputs(&env, 42, 1, 400_004, 500_000);
-    let recipient = Address::generate(&env);
-
-    let result = client.try_withdraw(&proof, &pub_inputs, &recipient);
-    assert!(result.is_err());
-}
-
-/// T2.17: Withdraw verifier not set → WithdrawVerifierNotSet.
-#[test]
-fn test_withdraw_rejects_no_verifier() {
-    let env = test_env();
-    env.mock_all_auths();
-    // withdraw() will fail before reaching recipient.require_auth(), so
-    // mock_all_auths is safe.
-
-    let admin = Address::generate(&env);
-    let token = env.register(MockToken, ());
-    let payroll_verifier = env.register(MockPayrollVerifier, ());
-    let employee_root = U256::from_u32(&env, 42);
-    let budget_cap = U256::from_u32(&env, 1_000_000);
-
-    let contract_addr = env.register(
-        Payroll,
-        (admin, token, payroll_verifier, employee_root, budget_cap),
+    assert_eq!(
+        s.client.try_is_spent(&0, &s.modulus()),
+        Err(Ok(Error::NonCanonicalInput))
     );
-    let client = PayrollClient::new(&env, &contract_addr);
-
-    // Intentionally NOT setting withdraw verifier
-
-    let proof = mk_mock_groth16_proof(&env);
-    let pub_inputs = withdraw_public_inputs(&env, 42, 1, 500_005, 500_000);
-    let recipient = Address::generate(&env);
-
-    let result = client.try_withdraw(&proof, &pub_inputs, &recipient);
-    assert!(result.is_err());
-}
-
-/// T2.18: Commitment ID not stored → CommitmentNotFound.
-#[test]
-fn test_withdraw_rejects_unknown_commitment() {
-    let env = test_env();
-    let (_contract_addr, client) = register_and_run_payroll_with_withdraw_verifier(&env);
-
-    let proof = mk_mock_groth16_proof(&env);
-    // commitment_id = 999 — no such record was stored
-    let pub_inputs = withdraw_public_inputs(&env, 42, 999, 600_006, 500_000);
-    let recipient = Address::generate(&env);
-
-    let result = client.try_withdraw(&proof, &pub_inputs, &recipient);
-    assert!(result.is_err());
 }

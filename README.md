@@ -1,193 +1,153 @@
 # PayMage
 
-Privacy-first payroll on Stellar Soroban. Employers prove a payroll batch is
-valid without exposing individual salaries, then employees withdraw through
-zero-knowledge proofs.
+PayMage lets teams pay employees and contractors in XLM or Circle USDC on Stellar Testnet. The employer funds one total. Each employee gets a private payslip and chooses where to claim each payment.
 
-**Try it:** [Open the live demo](https://paymage.vercel.app) ·
-[Watch the demo video](https://youtu.be/1mcte2MPRvc) ·
-[Browse the repository](https://github.com/MrSufferer/paymage)
+[Try the demo](https://paymage.vercel.app) · [Live transactions](#live-transactions) · [Submission](docs/dorahack-submission.md) · [Recording script](docs/demo-video-script.md) · Video `VIDEO_URL`
 
-> PayMage is a Stellar Testnet reference implementation. It is not audited
-> and is not intended for production assets.
+## What can someone learn from the ledger?
 
-## Why PayMage exists
+| Public on Stellar | Kept off the ledger |
+| --- | --- |
+| Employer address, token, payroll total, amount funded, expiry and Blend setting | Employee names, headcount and the employer’s salary list |
+| Each claim amount, unlock time, destination and signing wallet | Which employee claimed, which note they spent and which claims make up one salary |
+| Run ID, commitment tree root, proofs, spent markers and claimed total | Employee secret, backup, pay code and private payslip link |
 
-Payroll needs a verifiable total without publishing every employee’s salary.
-PayMage keeps the payroll total public while commitments, individual salaries,
-and employee-to-payment links stay private on-chain.
+The employer knows every salary. A distinctive amount, a known address or a reused signing wallet can identify someone. A single claim can equal a whole salary.
 
-The system supports an employer workflow and an employee workflow:
+## Try it in two minutes
 
-1. An employer commits employees to a Poseidon2 Merkle tree and publishes its
-   root.
-2. The employer generates a Groth16 batch proof. The proof binds the committed
-   salaries to the tree, checks their range, and proves their sum.
-3. The Payroll contract verifies the proof, checks the budget cap, escrows
-   USDC, and records the payroll period.
-4. An employee generates a withdrawal proof. The contract checks the Merkle
-   membership and nullifier, then releases the employee’s USDC.
+Use one browser for both roles. The test wallet gets test XLM from Friendbot. You can also connect Freighter on testnet.
 
-## Quick start
+1. Open **Pay a team** and choose **Use a test wallet**. Click **Add myself** to fill the pay code for this browser.
+2. Enter `Alex` under **Name** and `10` under **Salary**. Keep **Token** set to XLM. Set **Unlock tranches** to `2`, **Interval** to `5` and **Unit** to **Minutes**.
+3. Check **Earn yield with Blend while locked**. Review the 10 XLM payroll and the 0.0001 XLM buffer. Click **Prove and fund**, then **Sign transaction**. The wallet pays 10.0001 XLM plus network fees.
+4. Click **Open my payslip**. Look for a 5 XLM note marked **Ready** and another marked **Locked** with a countdown.
+5. Choose **Use a fresh test address**. Click **Claim** beside the ready note, then **Sign transaction**. Wait for **Claimed**.
+6. Follow the **Run #** link. Check the 10 XLM total, 5 XLM claimed and the fresh destination. **Claim transaction** opens Stellar Expert.
 
-Run the dashboard locally with Node.js 20 or later:
+For a team, each employee opens **Get paid**, selects **Back up**, then uses **Copy pay code** to send the code to the employer. The employer enters each person’s details and uses **Copy link** to send each payslip privately.
 
-```bash
-git clone https://github.com/MrSufferer/paymage.git
-cd paymage/zk-payroll-dashboard
+| Employer | Employee | Public run |
+| --- | --- | --- |
+| [![Two tranches and the Blend buffer](docs/screenshots/pay-1440.png)](docs/screenshots/pay-1440.png) | [![One ready note and one locked note](docs/screenshots/me-1440.png)](docs/screenshots/me-1440.png) | [![Public total, claim and destination](docs/screenshots/run-1440.png)](docs/screenshots/run-1440.png) |
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant E as Employee browser
+    participant P as Employer browser
+    participant S as Soroban payroll
+    E->>P: Pay code
+    P->>S: Query run ID with employer and notes root
+    S-->>P: Run ID
+    P->>P: Save payslip links before signing
+    P->>S: Fund with total, root and proof
+    P-->>E: Private payslip link
+    E->>S: Claim with proof, nullifier and payout
+    S->>S: Verify proof and mark note spent
+    alt Stellar payout
+        S->>Stellar: Transfer to the chosen address
+    else Base Sepolia payout
+        S->>Circle: Burn USDC for the chosen recipient
+    end
+```
+
+**Notes.** Each note represents one claim. The employer’s browser commits to the employee’s public key, a random salt, an amount and an unlock time. It shuffles the notes and pads a 32-leaf Poseidon2 Merkle tree with zero amounts. A run can hold up to 32 notes. A tranche can use several notes when the app splits it into standard amounts.
+
+**Funding.** The fund proof ties the tree root to the sum of the notes. The contract derives a 64-bit run ID from the first eight bytes of SHA-256 over the XDR encoding of the contract address, employer and root. The browser can save final payslip links before signing and look up the run after an uncertain result.
+
+**Claiming.** The payslip carries note data and tree leaves in the URL fragment. The employee proves knowledge of the secret for a note in the funded tree. A nullifier is a public marker derived from that secret and the note commitment. The contract rejects a second use in the same run. It also checks the unlock time and expiry. A hash of the contract, run ID and payout binds the proof to the chosen destination.
+
+A Web Worker generates and checks each Groth16 proof locally. Soroban verifies it on chain. On one Mac in Chrome, funding took about 11 seconds to prove and a claim took about 1.2–1.4 seconds.
+
+## Payment options
+
+- **Tranches.** The first payment unlocks at funding. Set the interval in minutes or days. All tranches must unlock before expiry.
+- **Circle USDC.** Open the test wallet menu and choose **Swap XLM for USDC**. For a USDC claim, choose Stellar or **Base Sepolia via CCTP**. The contract burns USDC on Stellar. After Circle confirms, a Base Sepolia wallet with test ETH can submit **Receive on Base Sepolia**.
+- **Blend.** The dashboard offers yield for XLM. The employer supplies an extra 0.0001 XLM to cover pool rounding. Pool losses can reduce what the run can pay.
+- **Reclaim.** After expiry, anyone can submit **Reclaim for employer** when funds remain. The employer receives the balance, including any remaining buffer and yield.
+
+## Testnet contracts
+
+| Contract | Stellar Expert |
+| --- | --- |
+| Payroll | [`CAXIDK7KL2E3U3K4XTZPKX5EIST7BJ64QHOKG77OYTBDPH3UGQXAK6YZ`](https://stellar.expert/explorer/testnet/contract/CAXIDK7KL2E3U3K4XTZPKX5EIST7BJ64QHOKG77OYTBDPH3UGQXAK6YZ) |
+| Fund verifier | [`CAAG6NG4JS22CQRB7PHNJVS3LLWZ64CUEZB5UGLS7G5NE3K547Z3AMTL`](https://stellar.expert/explorer/testnet/contract/CAAG6NG4JS22CQRB7PHNJVS3LLWZ64CUEZB5UGLS7G5NE3K547Z3AMTL) |
+| Claim verifier | [`CDVOIOSB2X2WOPOFRD4CXFX5AFOZ5HNCDR5JVGXYPP6KP3BHF76K5YDD`](https://stellar.expert/explorer/testnet/contract/CDVOIOSB2X2WOPOFRD4CXFX5AFOZ5HNCDR5JVGXYPP6KP3BHF76K5YDD) |
+| Circle TokenMessengerMinter | [`CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP`](https://stellar.expert/explorer/testnet/contract/CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP) |
+| Blend pool | [`CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF`](https://stellar.expert/explorer/testnet/contract/CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF) |
+
+## Live transactions
+
+| Testnet run | Funding | Claim |
+| --- | --- | --- |
+| XLM with Blend in the browser | [Fund XLM](https://stellar.expert/explorer/testnet/tx/55ffb824c9151e2233f7675c8cd0805f24c6816cb542967177f6e4af9803b4c0) | [Claim XLM](https://stellar.expert/explorer/testnet/tx/20c74d167bf34c41adbc8c9bf619de307fa3084dbe0e99bd542c7020cfdacc92) |
+| Circle USDC in the browser | [Fund USDC](https://stellar.expert/explorer/testnet/tx/b9ca996177951eec9e1bc8b1a18f7f042ae405e78a3a4566410ea4c3b3d6fb07) | [Claim via CCTP](https://stellar.expert/explorer/testnet/tx/b75ed50ac09133e3d3fe8c1455cadd08d1322929e6d1dd7a0cda2ba3206c7318) |
+| Blend | [Fund in ledger 6397329](https://stellar.expert/explorer/testnet/tx/0bafcdf67656d92c736f1291f573d9b92e0fd79aeb4100064a593f01b6a92a8e) | [Claim](https://stellar.expert/explorer/testnet/tx/cdaf22eaf39f5d1b1695cdc35353c99e09f4d4e80a6e6d453e145f870427512f) |
+
+A [second employer funded another run in ledger 6397329](https://stellar.expert/explorer/testnet/tx/f771c49cd8a6a2af21a887855d6657a2bb7df557e44c4c891d21008293aa0a16).
+
+Circle's attestation service confirmed the CCTP burn. Receiving on Base Sepolia was simulated with `eth_call` and accepted. No mint transaction was sent.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [zk-payroll-dashboard](zk-payroll-dashboard/) | Next.js app, wallet code, tests and [browser proof files](zk-payroll-dashboard/public/zk/) |
+| [circuits/src](circuits/src/) | Circom note, funding and claim constraints |
+| [app/crates/payroll-prover](app/crates/payroll-prover/) | Rust prover compiled to WebAssembly |
+| [contracts/payroll](contracts/payroll/) | Soroban funding, claim and reclaim logic |
+| [contracts/circom-groth16-verifier](contracts/circom-groth16-verifier/) | Groth16 verification over BN254 |
+| [e2e-tests/payroll](e2e-tests/payroll/) | Rust integration tests |
+
+## Run and test
+
+Use Node.js 22.12 or later and npm. Start in the repository root.
+
+```sh
+cd zk-payroll-dashboard
 npm ci
-cp .env.example .env.local
 npm run dev
 ```
 
-The example environment targets Stellar Testnet and includes the recorded
-PayMage contract addresses. Set `SESSION_SECRET` to a value with at least 32
-characters before using server-backed authentication.
+Open [localhost on port 3300](http://localhost:3300). Stop the dev server before running the following checks in the dashboard directory. The browser checks use installed Chrome. Playwright starts the production build on port 3300, intercepts external requests and runs real proofs.
 
-## Use the dashboard
-
-Open the local dashboard, connect Freighter on Stellar Testnet, and follow the
-payroll flow:
-
-- Add employees and build the commitment tree
-- Review and submit a payroll batch
-- Watch verification and withdrawal events in History
-- Manage encrypted compliance view keys when the workflow requires them
-
-The hosted demo is the best way to review the product flow. The local dashboard
-also includes a mock ZK engine for UI development. A real testnet transaction
-requires a configured prover and wallet.
-
-## Architecture
-
-PayMage separates circuit constraints, Soroban state transitions, proof
-generation, and the operator dashboard:
-
-| Layer | Location | Responsibility |
-| --- | --- | --- |
-| Circuits | `circuits/` | Payroll batch and withdrawal constraints using Circom, Groth16, and Poseidon2 |
-| Contracts | `contracts/payroll/` | Proof verification, budget caps, nullifiers, USDC escrow, TTL, and events |
-| Verifiers | `contracts/circom-groth16-verifier/` | BN254 Groth16 verification on Soroban |
-| Prover | `app/crates/payroll-prover/` | Native and WebAssembly proof generation bindings |
-| Dashboard | `zk-payroll-dashboard/` | Next.js UI, Freighter integration, transaction flow, event polling, and tests |
-| Deployment | `deployments/` | Testnet addresses and the payroll deployment script |
-
-For the detailed circuit and contract design, read
-[`docs/dorahack-submission.md`](docs/dorahack-submission.md).
-
-## Submission checklist
-
-The following links collect the public evidence for the submission:
-
-- [x] [Public GitHub repository](https://github.com/MrSufferer/paymage)
-- [x] [Live demo](https://paymage.vercel.app)
-- [x] [Demo video](https://youtu.be/1mcte2MPRvc)
-- [x] [Testnet contract addresses](#testnet-deployment)
-- [x] [Recorded interaction transactions](#recorded-testnet-interactions)
-- [x] [Mobile dashboard screenshot](docs/screenshots/mobile-ui.png)
-- [x] [Mobile navigation screenshot](docs/screenshots/mobile-nav-open.png)
-- [x] [Dashboard CI screenshot](docs/screenshots/ci-pipeline.png)
-- [x] [Dependency audit screenshot](docs/screenshots/ci-security-audit.png)
-- [x] [Passing test output](docs/screenshots/tests-passing.png)
-- [x] [DoraHack submission details](docs/dorahack-submission.md)
-
-## Testnet deployment
-
-PayMage’s recorded deployment targets Stellar Testnet:
-
-| Contract | Address |
-| --- | --- |
-| Payroll | `CDSODUB6ZYOB5VZ4GV6MD2NAZ3RA3KZ73RVOBNZMFVXOO7CLLYWTUXNF` |
-| Payroll verifier | `CCSE6A4JH4KDWE63XMJ62LZBJTKJY4AEY3Q6FIACTKXZMNAX2NA7HRI6` |
-| Withdraw verifier | `CCARTGQLYGE2TCFFGPNC2B4IXUZJV4Y5QZWNHX4CXEREDLVIB3XYY5DH` |
-| Token SAC | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` |
-
-The deployment metadata lives in
-[`deployments/testnet/deployments.json`](deployments/testnet/deployments.json),
-and the deployment command lives in
-[`deployments/scripts/deploy-payroll.sh`](deployments/scripts/deploy-payroll.sh).
-
-## Recorded testnet interactions
-
-These links show the two recorded contract interactions in Stellar Expert:
-
-- [`run_payroll` transaction](https://stellar.expert/explorer/testnet/tx/a27afe6f0bd9ef54cb3dc81658d3965b8e7d8e9f7b8a21e7146941e0cec60993)
-- [`withdraw` transaction](https://stellar.expert/explorer/testnet/tx/a511f27bc833e32e6ce252d5ac83b7695ca189207114a6698a5737de5ee68ddb)
-
-## Screenshots
-
-The screenshots show the current dashboard shell, mobile navigation, local
-tests, and public GitHub Actions runs:
-
-| Evidence | Preview |
-| --- | --- |
-| Mobile History at 390 × 844 | [![Mobile dashboard](docs/screenshots/mobile-ui.png)](docs/screenshots/mobile-ui.png) |
-| Mobile drawer with dashboard routes | [![Mobile navigation](docs/screenshots/mobile-nav-open.png)](docs/screenshots/mobile-nav-open.png) |
-| Dashboard checks | [![Dashboard CI](docs/screenshots/ci-pipeline.png)](https://github.com/MrSufferer/paymage/actions/runs/33378719505) |
-| Dependency security audit | [![Security audit](docs/screenshots/ci-security-audit.png)](https://github.com/MrSufferer/paymage/actions/runs/33379942151) |
-| Dashboard tests | [![Tests passing](docs/screenshots/tests-passing.png)](docs/screenshots/tests-passing.png) |
-
-## Testing and CI
-
-Run the dashboard checks from its directory:
-
-```bash
-cd zk-payroll-dashboard
+```sh
 npm run typecheck
+npm run lint
 npm test
+npm run build
+npm run test:proof
+npm run test:e2e
 ```
 
-Run the Rust payroll contract tests and dependency check from the repository
-root:
+For the payroll contract unit tests, use the [pinned Rust toolchain](rust-toolchain.toml) in the repository root. Offline mode requires cached dependencies.
 
-```bash
-cargo test -p payroll
-cargo shear
+```sh
+cargo test --locked --offline -p payroll
 ```
 
-GitHub Actions runs dashboard typechecks and tests through
-[`dashboard.yml`](.github/workflows/dashboard.yml). Rust builds, contract
-builds, WebAssembly checks, dependency audits, and coverage use the workflows
-in [`.github/workflows/`](.github/workflows/).
+## Deploy
 
-## Development and deployment
+For a production dashboard, run `npm run build` and then `npm run start` in the dashboard directory. The [configuration](zk-payroll-dashboard/lib/config.ts) sets the contract and the home page’s run ID.
 
-Use `NEXT_PUBLIC_ZK_ENGINE=mock` for dashboard-only work. Use the `server`
-engine with `PAYROLL_PROVER_URL` for the server-backed proving flow. The
-`real` engine requires generated proving artifacts, which are intentionally
-excluded from Git.
+To deploy a separate **testnet** contract, use Stellar CLI 27.0.0 or later and a funded testnet identity. Replace `payroll-admin` with that identity’s name. Run the [deployment script](deployments/scripts/deploy-payroll.sh) from the repository root to reuse the verifier pair above.
 
-Build the Rust workspace with Cargo. Build or deploy the testnet contracts with
-the scripts under [`deployments/scripts/`](deployments/scripts/).
+```sh
+deployments/scripts/deploy-payroll.sh testnet --deployer payroll-admin \
+  --fund-verifier CAAG6NG4JS22CQRB7PHNJVS3LLWZ64CUEZB5UGLS7G5NE3K547Z3AMTL \
+  --claim-verifier CDVOIOSB2X2WOPOFRD4CXFX5AFOZ5HNCDR5JVGXYPP6KP3BHF76K5YDD
+```
 
-## Lifecycle documentation
+## Limits
 
-The canonical feature records are grouped under
-[`docs/ai/requirements/`](docs/ai/requirements/),
-[`docs/ai/design/`](docs/ai/design/),
-[`docs/ai/planning/`](docs/ai/planning/),
-[`docs/ai/implementation/`](docs/ai/implementation/),
-[`docs/ai/testing/`](docs/ai/testing/), and
-[`docs/ai/review/`](docs/ai/review/).
+- Testnet only. The contracts are unaudited. The proving keys come from a development setup without a multi-party ceremony.
+- Anyone who holds both the employee backup and the payslip can claim. Keep them separate. The browser stores test wallet keys and payslips locally.
+- Testnet RPC retains events for about seven days. Older claims disappear from the app’s list. The contract still supplies the totals.
 
-## Security and limitations
+## Credits and licenses
 
-PayMage documents its current trade-offs explicitly:
+PayMage uses Nethermind’s Stellar privacy-pools reference implementation and Horizen Labs’ Poseidon2 implementation. [Nethermind](https://github.com/NethermindEth/stellar-private-transactions) · [Horizen Labs](https://github.com/HorizenLabs/poseidon2)
 
-- `salaryAmount` is a public circuit input during withdrawal so the contract
-  can transfer the requested amount. Full amount privacy remains future work.
-- `PAYROLL_PROVER_URL` is demo infrastructure. Production use needs durable
-  hosting, authentication, and operational controls.
-- The contracts target Stellar Testnet and have not received a security audit.
-- Large proving keys are intentionally gitignored and are not committed.
-
-## Status
-
-PayMage is a working Testnet reference implementation with a deployed payroll
-flow, browser and server proving paths, dashboard tests, and recorded
-`run_payroll` and `withdraw` interactions. Treat the current deployment as a
-reviewable demo, not a production payroll service.
-
-## License
-
-See the repository [LICENSE](LICENSE) file.
+[Repository license](LICENSE) · [Dashboard license](zk-payroll-dashboard/LICENSE) · [Circuit licensing and circomlib](circuits/LICENSE) · [Poseidon2 Apache license](poseidon2/LICENSE-APACHE) · [Poseidon2 MIT license](poseidon2/LICENSE-MIT)
