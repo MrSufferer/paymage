@@ -1,0 +1,157 @@
+import {
+  Account,
+  Asset,
+  Keypair,
+  Networks,
+  Operation,
+  Transaction,
+  TransactionBuilder,
+} from "@stellar/stellar-sdk";
+import { display, parseAmount } from "./payroll";
+
+export const networkPassphrase = Networks.TESTNET;
+const horizon = "https://horizon-testnet.stellar.org";
+const issuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+const usdc = new Asset("USDC", issuer);
+export const tokens = {
+  XLM: Asset.native().contractId(networkPassphrase),
+  USDC: usdc.contractId(networkPassphrase),
+};
+
+export type Wallet = {
+  address: string;
+  test: boolean;
+  sign(tx: Transaction, summary: string): Promise<Transaction>;
+};
+
+export async function connect(test: boolean): Promise<Wallet> {
+  if (test) {
+    const key = "paymage:test-wallet";
+    const saved = localStorage.getItem(key);
+    const pair = saved ? Keypair.fromSecret(saved) : Keypair.random();
+    const address = pair.publicKey();
+    if (!saved) localStorage.setItem(key, pair.secret());
+    if (
+      !saved ||
+      (await fetch(horizon + "/accounts/" + address)).status === 404
+    ) {
+      const response = await fetch(
+        "https://friendbot.stellar.org/?addr=" + address,
+      );
+      if (!response.ok)
+        throw Error("Friendbot could not fund the wallet. Try again.");
+    }
+    return {
+      address,
+      test,
+      async sign(tx, summary) {
+        if (!window.confirm(summary + "\nSign with your test wallet?"))
+          throw Error("Signature rejected.");
+        tx.sign(pair);
+        return tx;
+      },
+    };
+  }
+
+  const freighter = await import("@stellar/freighter-api");
+  const { address, error } = await freighter.requestAccess();
+  if (!address || error)
+    throw Error("Allow access in the Freighter extension on testnet.");
+  return {
+    address,
+    test,
+    async sign(tx) {
+      const signed = await freighter.signTransaction(tx.toXDR(), {
+        networkPassphrase,
+        address,
+      });
+      if (signed.error || !signed.signedTxXdr)
+        throw Error("Signature rejected.");
+      const result = new Transaction(signed.signedTxXdr, networkPassphrase);
+      if (!result.hash().equals(tx.hash()))
+        throw Error("Freighter returned a different transaction.");
+      return result;
+    },
+  };
+}
+
+export async function account(address: string) {
+  const response = await fetch(horizon + "/accounts/" + address, {
+    cache: "no-store",
+  });
+  if (!response.ok)
+    throw Error(
+      "Could not load the Stellar testnet account. Check it is funded.",
+    );
+  const data: {
+    sequence: string;
+    balances: {
+      asset_code?: string;
+      asset_type: string;
+      asset_issuer?: string;
+      balance: string;
+    }[];
+  } = await response.json();
+  return {
+    source: new Account(address, data.sequence),
+    XLM: data.balances.find((b) => b.asset_type === "native")?.balance,
+    USDC: data.balances.find(
+      (b) => b.asset_code === "USDC" && b.asset_issuer === issuer,
+    )?.balance,
+  };
+}
+
+export function builder(source: Account) {
+  return new TransactionBuilder(source, {
+    networkPassphrase,
+    fee: "1000",
+  }).setTimeout(180);
+}
+
+export async function buyUsdc(wallet: Wallet, amount: bigint) {
+  const address = wallet.address;
+  const { source, USDC } = await account(address);
+  const query = new URLSearchParams({
+    source_assets: "native",
+    destination_asset_type: "credit_alphanum4",
+    destination_asset_code: "USDC",
+    destination_asset_issuer: issuer,
+    destination_amount: display(amount),
+  });
+  const response = await fetch(horizon + "/paths/strict-receive?" + query);
+  if (!response.ok) throw Error("Could not get a testnet DEX quote.");
+  const quote = (await response.json())._embedded.records[0];
+  if (!quote) throw Error("No testnet DEX path. Try a smaller amount.");
+  const sendMax = display(
+    (parseAmount(quote.source_amount, "XLM") * 101n + 99n) / 100n,
+  );
+  const path = quote.path.map(
+    (item: { asset_type: string; asset_code: string; asset_issuer: string }) =>
+      item.asset_type === "native"
+        ? Asset.native()
+        : new Asset(item.asset_code, item.asset_issuer),
+  );
+  const tx = builder(source);
+  if (USDC === undefined)
+    tx.addOperation(Operation.changeTrust({ asset: usdc }));
+  tx.addOperation(
+    Operation.pathPaymentStrictReceive({
+      sendAsset: Asset.native(),
+      sendMax,
+      destination: address,
+      destAsset: usdc,
+      destAmount: display(amount),
+      path,
+    }),
+  );
+  const signed = await wallet.sign(
+    tx.build(),
+    "Spend up to " + sendMax + " XLM for " + display(amount) + " test USDC.",
+  );
+  const result = await fetch(horizon + "/transactions", {
+    method: "POST",
+    body: new URLSearchParams({ tx: signed.toXDR() }),
+  });
+  if (!result.ok)
+    throw Error("Swap failed. Check your XLM balance and try again.");
+}
