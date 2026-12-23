@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, expect, test } from "vitest";
 import * as zk from "../public/zk/notes";
+import { createEntry } from "../lib/journal";
+import { contract } from "../lib/config";
 import {
   display,
   parseAmount,
@@ -40,6 +42,30 @@ test("Rust Poseidon2 payroll vector, including zero padding and depth-five tree"
     16682576531651190770607401007795034714183256452582562511059878545560724199591n,
   );
   expect(zk.tree(leaves, 1).pathElements[0]).toBe(leaves[0]);
+});
+
+test("the pre-signature journal holds final links through the u64 boundary", () => {
+  const { inputs, drafts } = prepare(
+    zk,
+    [zk.owner(42n)],
+    split([100n], "USDC", 1).parts,
+    100,
+    60,
+  );
+  const max = (1n << 64n) - 1n;
+  const entry = createEntry(
+    max,
+    "employer",
+    inputs.notesRoot,
+    ["Name"],
+    drafts,
+  );
+  expect(entry.run).toBe("18446744073709551615");
+  const slip = parseSlip(entry.slips[0].data, contract);
+  expect(slip.run).toBe(max);
+  expect(() =>
+    parseSlip(fragment({ ...slip, run: max + 1n }), contract),
+  ).toThrow();
 });
 
 test("exact decimal parsing and formatting", () => {

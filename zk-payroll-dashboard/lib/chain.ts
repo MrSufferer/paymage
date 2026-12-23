@@ -10,10 +10,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { account, builder, tokens, type Wallet } from "./wallet";
-import {
-  submitAndConfirmSorobanTransaction,
-  TransactionFailed,
-} from "./stellar/transactions";
+import { submitAndConfirmSorobanTransaction } from "./stellar/transactions";
 import type { Token } from "./payroll";
 import { contract } from "./config";
 
@@ -109,6 +106,15 @@ export async function getRun(id: bigint): Promise<Run> {
   return { ...data, token };
 }
 
+export class RunExists extends Error {}
+
+export async function fundingId(
+  employer: string,
+  root: bigint,
+): Promise<bigint> {
+  return read("run_id", address(employer), u256(root));
+}
+
 export async function submit(
   wallet: Wallet,
   method: string,
@@ -119,7 +125,13 @@ export async function submit(
 ) {
   const { source } = await account(wallet.address);
   const tx = builder(source).addOperation(operation(method, args)).build();
-  const prepared = await server.prepareTransaction(tx).catch(() => {
+  const prepared = await server.prepareTransaction(tx).catch((error) => {
+    if (
+      method === "fund" &&
+      /RunExists|Error\(Contract, #17\)/.test(String(error))
+    ) {
+      throw new RunExists("This run was already funded.");
+    }
     throw Error(
       "Testnet simulation failed. Check balances, unlock times and run status.",
     );
@@ -130,19 +142,7 @@ export async function submit(
     onRejected?.();
     throw error;
   });
-  try {
-    return await submitAndConfirmSorobanTransaction(server, signed);
-  } catch (error) {
-    if (error instanceof TransactionFailed) onRejected?.();
-    throw error;
-  }
-}
-
-export async function recover(hash: string) {
-  const tx = await server.getTransaction(hash);
-  if (tx.status === "FAILED") throw Error("Funding failed on testnet.");
-  if (tx.status === "SUCCESS" && tx.returnValue)
-    return scValToNative(tx.returnValue) as bigint;
+  return submitAndConfirmSorobanTransaction(server, signed);
 }
 
 export type Claim = {

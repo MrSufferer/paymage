@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { Globe2, LockKeyhole } from "lucide-react";
 import { date, message, useClock, useWallet } from "@/components/shell";
-import { display, runId } from "@/lib/payroll";
+import { display, earnBuffer, runId } from "@/lib/payroll";
 import { claims, getRun, submit, u64, type Claim, type Run } from "@/lib/chain";
 
 export default function PublicRun({ params }: { params: { id: string } }) {
@@ -88,7 +88,7 @@ export default function PublicRun({ params }: { params: { id: string } }) {
               </dd>
               <dt>Funded</dt>
               <dd>
-                {display(run.total)} {run.token}
+                {display(run.total + (run.earn ? earnBuffer : 0n))} {run.token}
               </dd>
               <dt>Claimed</dt>
               <dd>

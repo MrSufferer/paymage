@@ -2,16 +2,21 @@ import { z } from "zod";
 
 export type Token = "XLM" | "USDC";
 export const unit = 10_000_000n;
+export const earnBuffer = 1_000n;
 const limit = 1n << 50n;
 const modulus =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 export const now = () => Math.floor(Date.now() / 1000);
 
-export function parseAmount(text: string, token: Token) {
+export function baseUnits(text: string) {
   if (!/^\d{1,12}(\.\d{1,7})?$/.test(text))
     throw Error("Enter a salary with up to 7 decimals.");
   const [whole, fraction = ""] = text.split(".");
-  const amount = BigInt(whole) * unit + BigInt(fraction.padEnd(7, "0"));
+  return BigInt(whole) * unit + BigInt(fraction.padEnd(7, "0"));
+}
+
+export function parseAmount(text: string, token: Token) {
+  const amount = baseUnits(text);
   if (!amount) throw Error("Salary must be positive.");
   if (token === "USDC" && amount % 10n)
     throw Error("Use at most 6 decimals for Circle USDC.");

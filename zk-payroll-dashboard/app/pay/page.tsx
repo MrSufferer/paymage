@@ -2,10 +2,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Plus, Trash2, ArrowRight, LockKeyhole } from "lucide-react";
-import { scValToNative, xdr } from "@stellar/stellar-sdk";
-import { CopyButton, message, useWallet } from "@/components/shell";
+import { xdr } from "@stellar/stellar-sdk";
+import { CopyButton, date, message, useWallet } from "@/components/shell";
 import {
   display,
+  baseUnits,
+  earnBuffer,
   hashes,
   now,
   parseAmount,
@@ -15,9 +17,25 @@ import {
   split,
   type Token,
 } from "@/lib/payroll";
-import { address, i128, proofVal, submit, u64, u256 } from "@/lib/chain";
-import { tokens } from "@/lib/wallet";
-import { attach, discard, entries, save, type Entry } from "@/lib/journal";
+import {
+  address,
+  fundingId,
+  RunExists,
+  i128,
+  proofVal,
+  submit,
+  u64,
+  u256,
+} from "@/lib/chain";
+import { tokens, account } from "@/lib/wallet";
+import {
+  checkFunding,
+  createEntry,
+  discard,
+  entries,
+  save,
+  type Entry,
+} from "@/lib/journal";
 
 const blank = { name: "", code: "", salary: "" };
 function preview(people: (typeof blank)[], token: Token, count: number) {
@@ -46,10 +64,12 @@ export default function Pay() {
   const [saved, setSaved] = useState<Entry[]>([]);
   const plan = preview(people, token, Number(count));
 
+  const deposit = plan.total + (earn ? earnBuffer : 0n);
+
   async function check(entry: Entry) {
     setError("");
     try {
-      await attach(entry);
+      await checkFunding(entry);
       setSaved(entries());
       refresh();
     } catch (e) {
@@ -60,8 +80,8 @@ export default function Pay() {
     const list = entries();
     setSaved(list);
     for (const entry of list)
-      if (entry.run === undefined) {
-        attach(entry)
+      if (entry.pending) {
+        checkFunding(entry)
           .then(() => setSaved(entries()))
           .catch((e) => setError(message(e)));
       }
@@ -72,12 +92,20 @@ export default function Pay() {
     if (!wallet)
       return setError("Choose Freighter or use a test wallet first.");
     if ("error" in plan) return setError(plan.error!);
-    let pending = "";
     try {
       setBusy("Checking pay codes…");
       const owners = await Promise.all(
         people.map((p) => readCode(p.code.trim())),
       );
+      const balance = (await account(wallet.address))[token];
+      if (!balance || baseUnits(balance) < deposit)
+        throw Error(
+          "Insufficient balance. Funding requires " +
+            display(deposit) +
+            " " +
+            token +
+            " plus network fees.",
+        );
       const start = now();
       const expires = BigInt(start + Number(expiry) * 86400);
       const step = Number(interval) * (days ? 86400 : 60);
@@ -90,47 +118,63 @@ export default function Pay() {
         start,
         step,
       );
+      const id = await fundingId(wallet.address, inputs.notesRoot);
+      const entry = createEntry(
+        id,
+        wallet.address,
+        inputs.notesRoot,
+        people.map((p) => p.name),
+        drafts,
+      );
       setBusy("Proving in your browser…");
       const proof = await prove("Fund", inputs);
       setBusy("Waiting for signature and confirmation…");
-      const { result } = await submit(
-        wallet,
-        "fund",
-        [
-          address(wallet.address),
-          address(tokens[token]),
-          proofVal(proof),
-          u256(inputs.notesRoot),
-          i128(plan.total),
-          u64(expires),
-          xdr.ScVal.scvBool(earn),
-        ],
-        "Fund " + display(plan.total) + " " + token + " on Stellar testnet.",
-        (hash) => {
-          save(
-            hash,
-            people.map((p) => p.name),
-            drafts,
-          );
-          pending = hash;
-        },
-        () => {
-          discard(pending);
-          pending = "";
-        },
-      );
-      await attach(
-        entries().find((e) => e.hash === pending)!,
-        scValToNative(result.returnValue as xdr.ScVal),
-      );
+      let pending: Entry | undefined;
+      try {
+        const { hash } = await submit(
+          wallet,
+          "fund",
+          [
+            address(wallet.address),
+            address(tokens[token]),
+            proofVal(proof),
+            u256(inputs.notesRoot),
+            i128(plan.total),
+            u64(expires),
+            xdr.ScVal.scvBool(earn),
+          ],
+          "Fund run #" +
+            id +
+            " with " +
+            display(deposit) +
+            " " +
+            token +
+            (earn ? " including the 0.0001 XLM Blend buffer." : ".") +
+            " Expires " +
+            date(expires) +
+            ".",
+          (hash) => {
+            save({ ...entry, hash });
+            pending = { ...entry, hash };
+          },
+          () => {
+            discard(entry);
+            pending = undefined;
+          },
+        );
+        save({ ...entry, hash, pending: undefined });
+      } catch (error) {
+        if (error instanceof RunExists) {
+          save(entry);
+          pending = entry;
+        }
+        if (!pending) throw error;
+        await checkFunding(pending);
+      }
       setPeople([blank]);
       refresh();
     } catch (e) {
-      setError(
-        pending
-          ? "Funding result unknown. Check the saved transaction before trying again."
-          : message(e),
-      );
+      setError(message(e));
     } finally {
       setBusy("");
       setSaved(entries());
@@ -140,12 +184,11 @@ export default function Pay() {
     <>
       <h1>Pay a team</h1>
       {saved.map((entry) => (
-        <section className="panel saved" key={entry.hash}>
-          {entry.run === undefined ? (
+        <section className="panel saved" key={entry.run}>
+          {entry.pending ? (
             <>
-              <h2>Saved before signing</h2>
-              <code>{entry.hash}</code>
-              <button onClick={() => check(entry)}>Check transaction</button>
+              <h2>Awaiting funding · Run #{entry.run}</h2>
+              <button onClick={() => check(entry)}>Check run</button>
             </>
           ) : (
             <>
@@ -316,8 +359,17 @@ export default function Pay() {
         <aside className="panel">
           <h2>Run total</h2>
           <strong className="amount">
-            {display(plan.total ?? 0n)} {token}
+            {display(plan.total)} {token}
           </strong>
+          {earn && (
+            <>
+              <p>
+                Blend adds a 1,000 stroop buffer (0.0001 XLM) for rounding. The
+                remainder returns to you on reclaim.
+              </p>
+              <b>Wallet pays {display(deposit)} XLM plus fees</b>
+            </>
+          )}
           <div className="meter" aria-hidden="true">
             {Array.from({ length: 32 }, (_, i) => (
               <i
