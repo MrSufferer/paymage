@@ -2,7 +2,7 @@
 
 ## Preparation checklist
 
-- [ ] Open the [demo](https://paymage.vercel.app) in Chrome. Confirm the home page shows **Pay a team**, **Get paid** and **View a live run**. For a local recording, follow the [dashboard instructions](../README.md#run-and-test).
+- [ ] Open the [demo](https://paymage-stellar.vercel.app) in Chrome. Confirm the home page shows **Pay a team**, **Get paid** and **View a live run**. For a local recording, follow the [dashboard instructions](../README.md#run-and-test).
 - [ ] Use a clean browser profile for the XLM run. Keep the employee and employer in that profile so **Add myself** and **Open my payslip** use the same secret.
 - [ ] Prepare a second profile for USDC. Select **Pay a team** and **Use a test wallet**. Open the wallet menu, enter `10` under **Test USDC**, choose **Swap XLM for USDC** and **Sign transaction**. Check the balance.
 - [ ] In the USDC profile, select **Add myself**, enter a sample name and a salary of `5`, and select **Circle USDC** under **Token**. Keep one tranche. Choose **Prove and fund**, **Sign transaction**, then **Open my payslip**. Leave the 5 USDC note **Ready**.
@@ -22,7 +22,7 @@
 | 1:27–1:45 | Open the **Run #** link. Point to **Funded**, **Claimed**, the destination and **Claim transaction**. Show **Kept private**. | Anyone can check the employer, the total and this five XLM payment. The ledger leaves out Alex’s name and the team size. A familiar address or unusual amount could still give someone away. |
 | 1:45–2:02 | Switch to the prepared USDC payslip. Under **Destination network**, select **Base Sepolia via CCTP**. Enter the **Base Sepolia address**. Choose **Use a fresh test address**. | Here’s a separate payslip for five USDC. I want to receive it on Base Sepolia. I’ll enter the Base address and use a fresh Stellar wallet to sign. |
 | 2:02–2:15 | Click **Claim** and **Sign transaction**. Show **USDC burn on Stellar** and the transaction link. Cut the polling wait. | The payroll contract sends the USDC to Circle to burn on Stellar. This link shows the burn. Now we wait for Circle to confirm it. |
-| 2:15–2:30 | Show the Circle confirmation and **Check again for a wallet**. Leave **Message and attestation** closed. End on the demo URL. | Circle confirmed the transfer. To receive the USDC, I need a Base Sepolia wallet with test ETH. I’ll stop here. You can try the payroll flow at paymage.vercel.app. |
+| 2:15–2:30 | Show the Circle confirmation and **Check again for a wallet**. Leave **Message and attestation** closed. End on the demo URL. | Circle confirmed the transfer. To receive the USDC, I need a Base Sepolia wallet with test ETH. I’ll stop here. You can try the payroll flow at paymage-stellar.vercel.app. |
 
 ## Recording boundary
 

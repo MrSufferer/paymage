@@ -45,7 +45,7 @@ PayMage uses Nethermind’s Stellar privacy-pools reference implementation and H
 
 ## Links
 
-- [Demo](https://paymage.vercel.app)
+- [Demo](https://paymage-stellar.vercel.app)
 - [Source code](https://github.com/MrSufferer/paymage)
 - Demo video `VIDEO_URL`
 - [Payroll contract on Stellar Expert](https://stellar.expert/explorer/testnet/contract/CAXIDK7KL2E3U3K4XTZPKX5EIST7BJ64QHOKG77OYTBDPH3UGQXAK6YZ)
