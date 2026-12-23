@@ -97,6 +97,7 @@ export class Ledger {
   failFunding = false;
   dropFunding = false;
   readUnavailable = false;
+  historyUnavailable = false;
   latestLedgerCloseTime = Math.floor(Date.now() / 1000);
   maxTime = 0;
   swaps = 0;
@@ -197,6 +198,8 @@ export class Ledger {
       const { method, params, id } = request.postDataJSON();
       const respond = (result: unknown) =>
         reply({ id, jsonrpc: "2.0", result });
+      if (method === "getHealth" && this.historyUnavailable)
+        return route.abort();
       if (method === "getHealth")
         return respond({ oldestLedger, latestLedger });
       if (method === "getEvents") {

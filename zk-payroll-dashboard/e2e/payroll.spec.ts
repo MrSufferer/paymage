@@ -379,6 +379,8 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
     "/run/" + liveRun,
   );
   await expect(page.getByText("5 XLM", { exact: true })).toBeVisible();
+  await expect(page.locator(".receipt")).toContainText("10.0001 XLM");
+  await expect(page.locator(".receipt")).toContainText("Active");
   await capture(page, "home");
 });
 
@@ -534,6 +536,7 @@ test("Add myself creates a pay code and RunExists opens the matching run without
 
 test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback and EVM receipt", async ({
   page,
+  browser,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const ledger = new Ledger();
@@ -558,9 +561,25 @@ test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback
   const fresh = await page.getByLabel("Stellar address").inputValue();
   expect(ledger.trustlines.has(fresh)).toBe(true);
   expect(fresh).not.toBe(ledger.employer);
+  ledger.historyUnavailable = true;
   await sign(page, "Claim");
   await expect(page.getByText("Claimed", { exact: true })).toBeVisible();
   expect(ledger.signers).toEqual([fresh]);
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "Could not load recent USDC claim events",
+  );
+  await expect(
+    page.getByRole("button", { name: "Claim", exact: true }),
+  ).toBeEnabled();
+  await capture(page, "events-error");
+  await page.setViewportSize({ width: 390, height: 844 });
+  ledger.historyUnavailable = false;
+  const previousReads = ledger.reads;
+  await page.getByRole("button", { name: "Retry event lookup" }).click();
+  await expect.poll(() => ledger.windows.length).toBeGreaterThan(0);
+  await expect(page.locator("main [role=alert]")).toHaveCount(0);
+  expect(ledger.signers).toEqual([fresh]);
+  expect(ledger.reads).toBe(previousReads);
   await page.getByLabel("Destination network").selectOption("Base");
   await page.getByLabel("Base Sepolia address").fill("0x" + "ab".repeat(20));
   await capture(page, "base");
@@ -575,7 +594,10 @@ test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback
   await expect(
     page.getByText(/Circle confirmed your transfer.*test ETH/),
   ).toBeVisible();
-  await expect(page.getByText("All notes claimed")).toBeVisible();
+  await expect(page.getByText("All notes claimed on Stellar")).toBeVisible();
+  await expect(
+    page.getByText(/Save this Stellar burn hash separately/),
+  ).toBeVisible();
   await capture(page, "circle");
   await page.setViewportSize({ width: 390, height: 844 });
   const check = page.getByRole("button", { name: "Check again for a wallet" });
@@ -616,13 +638,73 @@ test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback
   await check.click();
   await expect(page.getByText("Receive on Base Sepolia")).toBeVisible();
   await page.addInitScript(addWallet);
+  // Local burn evidence must remain usable even when event history is offline.
+  ledger.historyUnavailable = true;
   await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Retry event lookup" }),
+  ).toBeVisible();
   await page.getByText("Receive on Base Sepolia").click();
   await expect(page.getByText("0xfeed")).toHaveAttribute(
     "href",
     "https://sepolia.basescan.org/tx/0xfeed",
   );
+  ledger.historyUnavailable = false;
+  await page.getByRole("button", { name: "Retry event lookup" }).click();
   await capture(page, "submitted");
+
+  // A new device has only the backup and the employer's link.
+  await page.getByText("Pay code and browser backup").click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Back up", exact: true }).click();
+  const backup = await download;
+  const device = await browser.newContext({ serviceWorkers: "block" });
+  await ledger.intercept(device);
+  const restored = await device.newPage();
+  const retained = ledger.events;
+  ledger.events = [];
+  await restored.goto(page.url());
+  await expect(restored.locator("main [role=alert]")).toContainText(
+    "someone else",
+  );
+  await restored.getByLabel("Backup file").setInputFiles(await backup.path());
+  await restored.getByRole("button", { name: "Replace pay code" }).click();
+  const spent = restored.getByText("Spent", { exact: true });
+  await expect(spent).toHaveCount(2);
+  await expect(
+    restored.getByText(/Receipt on Base is unverified/),
+  ).toBeVisible();
+  for (const note of await spent.all()) {
+    await expect(note).toHaveAccessibleDescription(
+      /Receipt on Base is unverified.*saved Stellar burn hash/,
+    );
+  }
+  await expect(
+    restored.getByText(/does not confirm receipt on Base Sepolia/),
+  ).toBeVisible();
+  await expect(restored.locator(".burn")).toHaveCount(0);
+  await expect(
+    restored.getByRole("button", { name: "Claim", exact: true }),
+  ).toHaveCount(0);
+  await capture(restored, "burn-missing");
+  ledger.events = retained;
+  ledger.historyUnavailable = true;
+  await restored.getByRole("button", { name: "Refresh notes" }).click();
+  await expect(
+    restored.getByRole("button", { name: "Retry event lookup" }),
+  ).toBeVisible();
+  ledger.historyUnavailable = false;
+  await restored.getByRole("button", { name: "Retry event lookup" }).click();
+  await expect(restored.getByText("USDC burn on Stellar")).toBeVisible();
+  await expect(
+    restored.getByRole("link", { name: "Claim transaction" }),
+  ).toHaveCount(1);
+  await expect(restored.getByText(/Receipt on Base is unverified/)).toHaveCount(
+    0,
+  );
+  expect(ledger.signers).toEqual([fresh, ledger.employer]);
+  await backup.delete();
+  await device.close();
   await page.setViewportSize({ width: 390, height: 844 });
   await openRun(page, ledger);
   await expect(
@@ -658,6 +740,8 @@ test("first-use guide supports keyboard, skipping, returning and both roles", as
   await expect(reopen).toBeFocused();
   await page.reload();
   await expect(reopen).toBeVisible();
+  await expect(page.getByText(/Run totals unavailable/)).toBeVisible();
+  await capture(page, "home-unavailable");
   await reopen.press("Enter");
   await expect(tour.getByRole("heading")).toBeFocused();
   await tour.getByText("Next").press("Enter");

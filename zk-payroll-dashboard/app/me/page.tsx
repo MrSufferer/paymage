@@ -24,6 +24,7 @@ import {
   submit,
   u64,
   u256,
+  type Claim,
   type Run,
 } from "@/lib/chain";
 import {
@@ -67,12 +68,6 @@ async function openSlip(hash: string, secret: bigint): Promise<Checked> {
         "burn:" + contract + ":" + slip.run + ":" + n,
       );
       if (saved) burns[String(n)] = saved;
-    }
-    const events = await runHistory(slip.run)
-      .then((history) => history.claims)
-      .catch(() => []);
-    for (const event of events) {
-      if (event.domain === 6) burns[String(event.nullifier)] = event.hash;
     }
   }
   return { slip, run, nullifiers, spent, burns };
@@ -277,6 +272,40 @@ export default function Me() {
   );
 }
 
+// A slow or unavailable event scan must not block claims on other notes.
+function useClaimHistory(info: Checked) {
+  const [claims, setClaims] = useState<Claim[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ checked: Checked; failed: boolean }>();
+  useEffect(() => {
+    if (info.run.token !== "USDC" || !info.spent.some(Boolean)) return;
+    let current = true;
+    runHistory(info.slip.run)
+      .then((history) => {
+        if (!current) return;
+        setClaims(history.claims);
+        setResult({ checked: info, failed: false });
+      })
+      .catch(() => {
+        if (current) setResult({ checked: info, failed: true });
+      });
+    return () => {
+      current = false;
+    };
+  }, [info, attempt]);
+
+  function retry() {
+    setResult(undefined);
+    setAttempt((previous) => previous + 1);
+  }
+  return {
+    claims,
+    retry,
+    checking: result?.checked !== info,
+    failed: result?.checked === info && result.failed,
+  };
+}
+
 function Payslip({
   info,
   secret,
@@ -291,6 +320,7 @@ function Payslip({
   const { wallet, refresh, approve } = useWallet();
   const time = useClock();
   const { slip, run, nullifiers, spent, burns } = info;
+  const history = useClaimHistory(info);
   const prefix =
     "paymage:fresh:" + contract + ":" + slip.run + ":" + nullifiers[0] + ":";
   const [addresses, setAddresses] = useState(() =>
@@ -411,8 +441,19 @@ function Payslip({
   const current = BigInt(time);
   const expired = current >= run.expires_at || run.reclaimed;
   const ordered = slip.notes
-    .map((note, i) => ({ note, i }))
+    .map((note, i) => {
+      const event = history.claims.find(
+        (claim) => claim.nullifier === nullifiers[i],
+      );
+      const burn =
+        burns[String(nullifiers[i])] ??
+        (event?.domain === 6 ? event.hash : undefined);
+      const receipt = receipts[i] ?? event?.hash;
+      const unknown = run.token === "USDC" && spent[i] && !burn && !receipt;
+      return { note, i, burn, receipt, unknown };
+    })
     .sort((a, b) => Number(a.note.unlockAt - b.note.unlockAt));
+  const missingHistory = ordered.some(({ unknown }) => unknown);
   const remaining = ordered.filter(
     ({ i, note }) => !spent[i] && note.unlockAt < run.expires_at,
   );
@@ -439,7 +480,9 @@ function Payslip({
           <div aria-live="polite">
             <small>
               {complete
-                ? "All notes claimed"
+                ? run.token === "USDC"
+                  ? "All notes claimed on Stellar"
+                  : "All notes claimed"
                 : expired
                   ? "Claims closed"
                   : "Available now"}
@@ -469,8 +512,9 @@ function Payslip({
         )}
         {complete && (
           <p>
-            Follow the run link for the public record. Check any cross-chain
-            transfers below.
+            Follow the run link for the public record.{" "}
+            {run.token === "USDC" &&
+              "A Stellar claim alone does not confirm receipt on Base Sepolia. Check your Base transaction separately."}
           </p>
         )}
         <div className="seam" />
@@ -579,10 +623,28 @@ function Payslip({
               <Progress busy={busy} amount={claimAmount} />
               {error && <p role="alert">{error}</p>}
             </div>
-            {ordered.map(({ note, i }) => {
+            {history.failed && (
+              <>
+                <p role="alert">
+                  Could not load recent USDC claim events.{" "}
+                  {available > 0n && "You can still claim ready notes."}
+                </p>
+                <button onClick={history.retry}>Retry event lookup</button>
+              </>
+            )}
+            {missingHistory && (
+              <p role="status" id="spent-history">
+                {history.checking
+                  ? "Checking recent USDC claims…"
+                  : "Notes marked “Spent” have no burn record here. Receipt on Base is unverified. If you chose Base Sepolia, check the original browser or your saved Stellar burn hash."}
+              </p>
+            )}
+            {ordered.map(({ note, i, burn, receipt, unknown }) => {
               const left = note.unlockAt - current;
               const state = spent[i]
-                ? "Claimed"
+                ? unknown
+                  ? "Spent"
+                  : "Claimed"
                 : note.unlockAt >= run.expires_at
                   ? "Unlocks at or after expiry"
                   : expired
@@ -590,7 +652,6 @@ function Payslip({
                     : left > 0n
                       ? "Locked"
                       : "Ready";
-              const burn = burns[String(nullifiers[i])];
               return (
                 <div className="note" key={note.index}>
                   <div className="row">
@@ -604,7 +665,12 @@ function Payslip({
                           : "tag wait"
                       }
                     >
-                      <span aria-live="polite">{state}</span>
+                      <span
+                        aria-live="polite"
+                        aria-describedby={unknown ? "spent-history" : undefined}
+                      >
+                        {state}
+                      </span>
                       {state === "Locked" &&
                         " · " + left / 60n + "m " + (left % 60n) + "s"}
                     </span>
@@ -627,16 +693,10 @@ function Payslip({
                     </span>
                     Unlocks {date(note.unlockAt)}
                   </small>
-                  {spent[i] &&
-                    (burn ? (
-                      <Burn hash={burn} />
-                    ) : (
-                      receipts[i] && (
-                        <Explorer value={receipts[i]}>
-                          Claim transaction
-                        </Explorer>
-                      )
-                    ))}
+                  {spent[i] && burn && <Burn hash={burn} />}
+                  {spent[i] && !burn && receipt && (
+                    <Explorer value={receipt}>Claim transaction</Explorer>
+                  )}
                 </div>
               );
             })}

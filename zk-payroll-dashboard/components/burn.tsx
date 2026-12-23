@@ -57,6 +57,11 @@ export function Burn({ hash }: { hash: string }) {
       <code>
         <Explorer value={hash} />
       </code>
+      <small>
+        Save this Stellar burn hash separately before switching devices. After
+        testnet events expire, restoring the backup alone may leave the Receive
+        button unavailable.
+      </small>
       {!data && !error && (
         <p role="status">
           <Mark name="Circle" /> Waiting for Circle’s attestation…
