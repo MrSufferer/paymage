@@ -12,7 +12,7 @@ pub fn env_truthy(val: Option<&str>) -> bool {
 /// Returns `true` when `circuit_name` should be compiled.
 ///
 /// If `only` is `None` or empty, every circuit is selected.
-/// If `only` is `Some("payroll_10_10,payrollWithdraw_10")`, only those stems
+/// If `only` is `Some("payrollFund_5,payrollClaim_5")`, only those stems
 /// pass.
 pub fn circuit_selected(circuit_name: &str, only: Option<&str>) -> bool {
     match only {
@@ -62,32 +62,32 @@ mod tests {
 
     #[test]
     fn circuit_selected_none_selects_all() {
-        assert!(circuit_selected("payroll_20", None));
+        assert!(circuit_selected("policy_tx_2_2", None));
     }
 
     #[test]
     fn circuit_selected_empty_string_selects_all() {
-        assert!(circuit_selected("payroll_20", Some("")));
+        assert!(circuit_selected("policy_tx_2_2", Some("")));
     }
 
     #[test]
     fn circuit_selected_match() {
         assert!(circuit_selected(
-            "payroll_10_10",
-            Some("payroll_10_10,payrollWithdraw_10")
+            "payrollFund_5",
+            Some("payrollFund_5,payrollClaim_5")
         ));
     }
 
     #[test]
     fn circuit_selected_no_match() {
         assert!(!circuit_selected(
-            "payroll_20",
-            Some("payroll_10_10,payrollWithdraw_10")
+            "policy_tx_2_2",
+            Some("payrollFund_5,payrollClaim_5")
         ));
     }
 
     #[test]
     fn circuit_selected_whitespace_handling() {
-        assert!(circuit_selected("payroll_10_10", Some(" payroll_10_10 , ")));
+        assert!(circuit_selected("payrollFund_5", Some(" payrollFund_5 , ")));
     }
 }

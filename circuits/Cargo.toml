@@ -70,5 +70,12 @@ regex = "1"
 type_analysis = { git = "https://github.com/iden3/circom", tag = "v2.2.3" }
 wast = "248.0.0"
 
+[dev-dependencies]
+# workspace
+poseidon-wasm = { workspace = true }
+
+# external
+ark-relations = { workspace = true }
+
 [lints]
 workspace = true

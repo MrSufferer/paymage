@@ -37,6 +37,7 @@ circuits = { path = "circuits", default-features = false }
 contract-types = { path = "contracts/types" }
 disclosure = { path = "app/crates/core/disclosure" }
 pool = { path = "contracts/pool" }
+poseidon-wasm = { path = "app/crates/poseidon-wasm" }
 prover = { path = "app/crates/core/prover" }
 public-key-registry = { path = "contracts/public-key-registry" }
 soroban-utils = { path = "contracts/soroban-utils" }
