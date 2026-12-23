@@ -1,8 +1,8 @@
 use crate::{
     protocol::{
-        AdminASPRequest, DisclosureInputsRequest, DisclosureProverRequest, PayrollProverRequest,
-        PreparedProverTx, PreparedTxPublic, ProverWorkerRequest, ProverWorkerResponse,
-        StorageWorkerRequest, StorageWorkerResponse,
+        AdminASPRequest, DisclosureInputsRequest, DisclosureProverRequest, PreparedProverTx,
+        PreparedTxPublic, ProverWorkerRequest, ProverWorkerResponse, StorageWorkerRequest,
+        StorageWorkerResponse,
     },
     workers::{prover::ProverWorker, storage::StorageWorker},
 };
@@ -859,103 +859,6 @@ impl WebClient {
 
         Ok(serde_wasm_bindgen::to_value(&report)?)
     }
-
-    #[wasm_bindgen(js_name = generatePayrollProof)]
-    #[allow(clippy::too_many_arguments)]
-    pub async fn generate_payroll_proof(
-        &self,
-        employee_root_hex: String,
-        total_payroll_amount_hex: String,
-        payroll_period_id_hex: String,
-        actual_employee_count: u32,
-        employee_ids_hex: Array,
-        salary_amounts_hex: Array,
-        salts_hex: Array,
-        path_elements: Array,
-        path_indices: Array,
-    ) -> Result<JsValue, JsError> {
-        self.ping_prover()
-            .await
-            .map_err(|e| JsError::new(&format!("failed to load prover: {e:?}")))?;
-
-        let employee_root = parse_field_hex_str(&employee_root_hex)?;
-        let total_payroll_amount = parse_field_hex_str(&total_payroll_amount_hex)?;
-        let payroll_period_id = parse_field_hex_str(&payroll_period_id_hex)?;
-
-        let employee_ids = hex_array_to_fields(&employee_ids_hex)?;
-        let salary_amounts = hex_array_to_fields(&salary_amounts_hex)?;
-        let salts = hex_array_to_fields(&salts_hex)?;
-
-        let path_elements = parse_2d_hex_array(&path_elements)?;
-        let path_indices = parse_u32_array(&path_indices)?;
-
-        let req = PayrollProverRequest {
-            employee_root,
-            total_payroll_amount,
-            payroll_period_id,
-            actual_employee_count,
-            employee_ids,
-            salary_amounts,
-            salts,
-            path_elements,
-            path_indices,
-        };
-
-        let resp = match self
-            .prover_request(ProverWorkerRequest::Payroll(req), 120_000)
-            .await?
-        {
-            ProverWorkerResponse::PayrollPrepared(r) => r,
-            other => {
-                return Err(JsError::new(&format!(
-                    "unexpected prover response: {:?}",
-                    other
-                )));
-            }
-        };
-
-        Ok(serde_wasm_bindgen::to_value(&resp)?)
-    }
-}
-
-fn hex_array_to_fields(arr: &Array) -> Result<Vec<Field>, JsError> {
-    let len = arr.length();
-    let mut out = Vec::with_capacity(len as usize);
-    for i in 0..len {
-        let v = arr.get(i);
-        let s = v
-            .as_string()
-            .ok_or_else(|| JsError::new("hex array element must be a string"))?;
-        out.push(parse_field_hex_str(&s)?);
-    }
-    Ok(out)
-}
-
-fn parse_2d_hex_array(arr: &Array) -> Result<Vec<Vec<Field>>, JsError> {
-    let len = arr.length();
-    let mut out = Vec::with_capacity(len as usize);
-    for i in 0..len {
-        let v = arr.get(i);
-        let inner: Array = v
-            .dyn_into()
-            .map_err(|_| JsError::new("path_elements must be an array of arrays"))?;
-        out.push(hex_array_to_fields(&inner)?);
-    }
-    Ok(out)
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn parse_u32_array(arr: &Array) -> Result<Vec<u32>, JsError> {
-    let len = arr.length();
-    let mut out = Vec::with_capacity(len as usize);
-    for i in 0..len {
-        let v = arr.get(i);
-        let n: f64 = v
-            .as_f64()
-            .ok_or_else(|| JsError::new("path_indices element must be a number"))?;
-        out.push(n as u32);
-    }
-    Ok(out)
 }
 
 #[async_trait::async_trait(?Send)]

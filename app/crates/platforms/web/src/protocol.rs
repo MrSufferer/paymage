@@ -109,7 +109,6 @@ pub enum ProverWorkerRequest {
     Transact(TransactParams),
     Disclosure(DisclosureProverRequest),
     VerifyDisclosureProof(DisclosureReceipt, String),
-    Payroll(PayrollProverRequest),
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -120,7 +119,6 @@ pub enum ProverWorkerResponse {
     TransactPrepared(PreparedProverTx),
     Disclosure(DisclosureReceipt),
     DisclosureProofVerified(bool),
-    PayrollPrepared(PayrollProverResponse),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -211,37 +209,4 @@ pub struct DisclosureProverRequest {
     pub authority_identity_payload_hex: String,
     pub purpose: String,
     pub context_nonce: Field,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PayrollProverRequest {
-    /// Public input: Merkle root of the employee commitment tree.
-    pub employee_root: Field,
-    /// Public input: Sum of all salaries in the batch.
-    pub total_payroll_amount: Field,
-    /// Public input: Monotonic period counter (prevents replay).
-    pub payroll_period_id: Field,
-    /// Number of employees in this batch.
-    pub actual_employee_count: u32,
-    /// Employee IDs (BN254 field elements as hex strings).
-    pub employee_ids: Vec<Field>,
-    /// Salary amounts in stroops (BN254 field elements as hex strings).
-    pub salary_amounts: Vec<Field>,
-    /// Random salts used when computing commitments (BN254 field elements as
-    /// hex strings).
-    pub salts: Vec<Field>,
-    /// Merkle proof path elements per employee (field elements as hex strings).
-    pub path_elements: Vec<Vec<Field>>,
-    /// Merkle proof path indices per employee.
-    pub path_indices: Vec<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PayrollProverResponse {
-    /// Public inputs used: [employeeRoot, totalPayrollAmount, payrollPeriodId].
-    pub public_inputs: [Field; 3],
-    /// Uncompressed 256-byte Groth16 proof: A(64) || B(128) || C(64).
-    pub proof_uncompressed: Vec<u8>,
 }

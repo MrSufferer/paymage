@@ -26,7 +26,6 @@ mod proving_keys {
 
 const PROVING_KEY: &[u8] = proving_keys::POLICY_TX_2_2;
 const DISCLOSURE_PROVING_KEY: &[u8] = proving_keys::SELECTIVE_DISCLOSURE_1;
-const PAYROLL_PROVING_KEY: &[u8] = proving_keys::PAYROLL_20;
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
@@ -78,22 +77,13 @@ thread_local! {
     static PROVER: RefCell<Option<Prover>> = const { RefCell::new(None) };
     static DISCLOSURE_WITNESS_CALC: RefCell<Option<WitnessCalculator>> = const { RefCell::new(None) };
     static DISCLOSURE_PROVER: RefCell<Option<Prover>> = const { RefCell::new(None) };
-    static PAYROLL_WITNESS_CALC: RefCell<Option<WitnessCalculator>> = const { RefCell::new(None) };
-    static PAYROLL_PROVER: RefCell<Option<Prover>> = const { RefCell::new(None) };
 }
 
 async fn load_circuit_artifacts() -> Result<(), JsError> {
     if WITNESS_CALC.with(|s| s.borrow().is_some()) && PROVER.with(|s| s.borrow().is_some()) {
         return Ok(());
     }
-    let (
-        wasm_bytes,
-        r1cs_bytes,
-        disc_wasm_bytes,
-        disc_r1cs_bytes,
-        payroll_wasm_bytes,
-        payroll_r1cs_bytes,
-    ) = try_join!(
+    let (wasm_bytes, r1cs_bytes, disc_wasm_bytes, disc_r1cs_bytes) = try_join!(
         async {
             let wasm_bytes: Vec<u8> = fetch_circuit_file("circuits/policy_tx_2_2.wasm").await?;
             log::debug!(
@@ -124,22 +114,6 @@ async fn load_circuit_artifacts() -> Result<(), JsError> {
                 fetch_circuit_file("circuits/selectiveDisclosure_1.r1cs").await?;
             log::debug!(
                 "[{WORKER_NAME}] fetched selectiveDisclosure_1.r1cs: {} bytes",
-                r1cs_bytes.len()
-            );
-            Ok::<Vec<u8>, JsError>(r1cs_bytes)
-        },
-        async {
-            let wasm_bytes: Vec<u8> = fetch_circuit_file("circuits/payroll_20.wasm").await?;
-            log::debug!(
-                "[{WORKER_NAME}] fetched payroll_20.wasm: {} bytes",
-                wasm_bytes.len()
-            );
-            Ok::<Vec<u8>, JsError>(wasm_bytes)
-        },
-        async {
-            let r1cs_bytes: Vec<u8> = fetch_circuit_file("circuits/payroll_20.r1cs").await?;
-            log::debug!(
-                "[{WORKER_NAME}] fetched payroll_20.r1cs: {} bytes",
                 r1cs_bytes.len()
             );
             Ok::<Vec<u8>, JsError>(r1cs_bytes)
@@ -186,25 +160,6 @@ async fn load_circuit_artifacts() -> Result<(), JsError> {
         crate::artifact_hashes::EXPECTED_SELECTIVE_DISCLOSURE_1_R1CS_SHA256,
     )?;
 
-    ensure_sha256_matches(
-        "payroll_20_proving_key.bin",
-        PAYROLL_PROVING_KEY,
-        crate::artifact_hashes::EXPECTED_PAYROLL_20_PROVING_KEY_LEN,
-        crate::artifact_hashes::EXPECTED_PAYROLL_20_PROVING_KEY_SHA256,
-    )?;
-    ensure_sha256_matches(
-        "payroll_20.wasm",
-        &payroll_wasm_bytes,
-        crate::artifact_hashes::EXPECTED_PAYROLL_20_WASM_LEN,
-        crate::artifact_hashes::EXPECTED_PAYROLL_20_WASM_SHA256,
-    )?;
-    ensure_sha256_matches(
-        "payroll_20.r1cs",
-        &payroll_r1cs_bytes,
-        crate::artifact_hashes::EXPECTED_PAYROLL_20_R1CS_LEN,
-        crate::artifact_hashes::EXPECTED_PAYROLL_20_R1CS_SHA256,
-    )?;
-
     let witness_calc = WitnessCalculator::new(&wasm_bytes, &r1cs_bytes)
         .map_err(|e| JsError::new(&format!("failed to init witness calculator: {e:#}")))?;
     let prover = Prover::new(PROVING_KEY, &r1cs_bytes).expect("FAILED Prover");
@@ -218,11 +173,6 @@ async fn load_circuit_artifacts() -> Result<(), JsError> {
     let disc_prover =
         Prover::new(DISCLOSURE_PROVING_KEY, &disc_r1cs_bytes).expect("FAILED Disclosure Prover");
 
-    let payroll_witness_calc = WitnessCalculator::new(&payroll_wasm_bytes, &payroll_r1cs_bytes)
-        .map_err(|e| JsError::new(&format!("failed to init payroll witness calculator: {e:#}")))?;
-    let payroll_prover =
-        Prover::new(PAYROLL_PROVING_KEY, &payroll_r1cs_bytes).expect("FAILED Payroll Prover");
-
     WITNESS_CALC.with(|cell| {
         *cell.borrow_mut() = Some(witness_calc);
     });
@@ -234,12 +184,6 @@ async fn load_circuit_artifacts() -> Result<(), JsError> {
     });
     DISCLOSURE_PROVER.with(|cell| {
         *cell.borrow_mut() = Some(disc_prover);
-    });
-    PAYROLL_WITNESS_CALC.with(|cell| {
-        *cell.borrow_mut() = Some(payroll_witness_calc);
-    });
-    PAYROLL_PROVER.with(|cell| {
-        *cell.borrow_mut() = Some(payroll_prover);
     });
     Ok(())
 }
@@ -390,66 +334,6 @@ pub(crate) async fn router(req: ProverWorkerRequest) -> Result<ProverWorkerRespo
             })?;
 
             ProverWorkerResponse::DisclosureProofVerified(proof_verified)
-        }
-        ProverWorkerRequest::Payroll(req) => {
-            log::debug!("[{WORKER_NAME}] payroll");
-
-            let params = prover::flows::PayrollParams {
-                employee_root: req.employee_root,
-                total_payroll_amount: req.total_payroll_amount,
-                payroll_period_id: req.payroll_period_id,
-                actual_employee_count: req.actual_employee_count,
-                employee_ids: req.employee_ids,
-                salary_amounts: req.salary_amounts,
-                salts: req.salts,
-                path_elements: req.path_elements,
-                path_indices: req.path_indices,
-            };
-
-            let artifacts = prover::flows::payroll_proof(params)?;
-            let circuit_inputs_json = serde_json::to_string(&artifacts.circuit_inputs)
-                .map_err(|e| anyhow::anyhow!("failed to serialize payroll circuit inputs: {e}"))?;
-
-            log::debug!("[{WORKER_NAME}] compute payroll witness");
-            let witness_bytes = PAYROLL_WITNESS_CALC.with(|cell| {
-                let mut borrow = cell.borrow_mut();
-                let calc = borrow
-                    .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!("payroll witness calculator not initialized"))?;
-                calc.compute_witness(&circuit_inputs_json)
-                    .context("payroll witness calculation failed")
-            })?;
-
-            let (proof_uncompressed, public_inputs) = PAYROLL_PROVER.with(|cell| {
-                let borrow = cell.borrow();
-                let prover = borrow
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("payroll prover not initialized"))?;
-
-                log::debug!("[{WORKER_NAME}] prove payroll");
-                let proof_compressed = prover.prove_bytes(&witness_bytes)?;
-                let public_inputs_vec = prover.extract_public_inputs(&witness_bytes)?;
-                log::debug!("[{WORKER_NAME}] verify payroll proof");
-                let ok = prover.verify(&proof_compressed, &public_inputs_vec)?;
-                if !ok {
-                    return Err(anyhow::anyhow!("payroll proof verification failed"));
-                }
-
-                let proof_uncompressed = prover.proof_bytes_to_uncompressed(&proof_compressed)?;
-                if proof_uncompressed.len() != 256 {
-                    return Err(anyhow::anyhow!(
-                        "unexpected payroll proof length: {}",
-                        proof_uncompressed.len()
-                    ));
-                }
-
-                Ok::<_, anyhow::Error>((proof_uncompressed, artifacts.public_inputs))
-            })?;
-
-            ProverWorkerResponse::PayrollPrepared(crate::protocol::PayrollProverResponse {
-                public_inputs,
-                proof_uncompressed,
-            })
         }
     };
     Ok(resp)
