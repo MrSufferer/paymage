@@ -46,7 +46,7 @@ export function CopyButton({
   value,
   label = "Copy",
 }: {
-  value: string;
+  value: string | (() => string | null);
   label?: string;
 }) {
   const [status, set] = useState("");
@@ -55,10 +55,12 @@ export function CopyButton({
       type="button"
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(value);
+          const text = typeof value === "string" ? value : value();
+          if (!text) throw Error();
+          await navigator.clipboard.writeText(text);
           set("Copied");
         } catch {
-          set("Copy manually");
+          set("Copy failed");
         }
         setTimeout(() => set(""), 2500);
       }}

@@ -30,15 +30,13 @@ export type Approve = (
   action: string,
 ) => Promise<boolean>;
 
-async function testWallet(key: string, approve: Approve): Promise<Wallet> {
-  const saved = localStorage.getItem(key);
-  const pair = saved ? Keypair.fromSecret(saved) : Keypair.random();
+async function testWallet(
+  pair: Keypair,
+  approve: Approve,
+  fresh: boolean,
+): Promise<Wallet> {
   const address = pair.publicKey();
-  if (!saved) localStorage.setItem(key, pair.secret());
-  if (
-    !saved ||
-    (await fetch(horizon + "/accounts/" + address)).status === 404
-  ) {
+  if (fresh || (await fetch(horizon + "/accounts/" + address)).status === 404) {
     const response = await fetch(
       "https://friendbot.stellar.org/?addr=" + address,
     );
@@ -70,7 +68,13 @@ export async function connect(
   test: boolean,
   approve: Approve,
 ): Promise<Wallet> {
-  if (test) return testWallet("paymage:test-wallet", approve);
+  if (test) {
+    const key = "paymage:test-wallet";
+    const saved = localStorage.getItem(key);
+    const pair = saved ? Keypair.fromSecret(saved) : Keypair.random();
+    if (!saved) localStorage.setItem(key, pair.secret());
+    return testWallet(pair, approve, !saved);
+  }
 
   const freighter = await import("@stellar/freighter-api");
   const { address, error } = await freighter.requestAccess();
@@ -127,6 +131,47 @@ export function builder(source: Account) {
   }).setTimeout(180);
 }
 
+async function submitClassic(
+  wallet: Wallet,
+  tx: TransactionBuilder,
+  summary: string,
+) {
+  const signed = await wallet.sign(tx.build(), summary);
+  const result = await fetch(horizon + "/transactions", {
+    method: "POST",
+    body: new URLSearchParams({ tx: signed.toXDR() }),
+  });
+  if (!result.ok)
+    throw Error(
+      "Stellar transaction failed. Check your XLM balance and try again.",
+    );
+}
+
+export async function freshWallet(
+  prefix: string,
+  approve: Approve,
+  needsUsdc: boolean,
+) {
+  const pair = Keypair.random();
+  const wallet = await testWallet(pair, approve, true);
+  if (needsUsdc) await ensureTrustline(wallet);
+  localStorage.setItem(prefix + wallet.address, pair.secret());
+  return wallet;
+}
+
+export async function ensureTrustline(wallet: Wallet) {
+  const { source, USDC } = await account(wallet.address);
+  if (USDC !== undefined) return;
+  const tx = builder(source).addOperation(
+    Operation.changeTrust({ asset: usdc }),
+  );
+  await submitClassic(
+    wallet,
+    tx,
+    "Add a Circle USDC trustline to this fresh test address.",
+  );
+}
+
 export async function buyUsdc(wallet: Wallet, amount: bigint) {
   const address = wallet.address;
   const { source, USDC } = await account(address);
@@ -163,14 +208,14 @@ export async function buyUsdc(wallet: Wallet, amount: bigint) {
       path,
     }),
   );
-  const signed = await wallet.sign(
-    tx.build(),
-    "Spend up to " + sendMax + " XLM for " + display(amount) + " test USDC.",
+  await submitClassic(
+    wallet,
+    tx,
+    (USDC === undefined ? "Add a Circle USDC trustline. " : "") +
+      "Spend up to " +
+      sendMax +
+      " XLM for " +
+      display(amount) +
+      " test USDC.",
   );
-  const result = await fetch(horizon + "/transactions", {
-    method: "POST",
-    body: new URLSearchParams({ tx: signed.toXDR() }),
-  });
-  if (!result.ok)
-    throw Error("Swap failed. Check your XLM balance and try again.");
 }
