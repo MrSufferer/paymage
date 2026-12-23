@@ -68,6 +68,7 @@ function RunDetails({ runNumber }: { runNumber: string }) {
   }, [runNumber, revision]);
 
   async function reclaim() {
+    if (!run) return;
     if (!wallet)
       return setError("Choose a wallet above to submit the transaction.");
     setError("");
@@ -77,7 +78,10 @@ function RunDetails({ runNumber }: { runNumber: string }) {
         wallet,
         "reclaim",
         [u64(BigInt(runNumber))],
-        "Return the remaining funds to the employer.",
+        "Return the remaining funds from run #" +
+          runNumber +
+          " to the employer on Stellar Testnet.\n" +
+          run.employer,
       );
       refresh();
       reload();

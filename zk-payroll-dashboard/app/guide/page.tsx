@@ -35,9 +35,14 @@ export default function Guide() {
             </li>
             <li>
               Select <b>Review payroll</b>. Check each schedule and the debit,
-              then <b>Prove and fund</b>. The browser proves that the notes add
-              up to the payroll. Keep the tab open and choose{" "}
-              <b>Sign transaction</b> or approve in Freighter.
+              then choose <b>Prove and fund</b>. After checking the balance, the
+              browser fixes the first unlock and all later times as it prepares
+              the proof that the notes add up to the payroll.
+            </li>
+            <li>
+              Check the fixed times, then choose <b>Sign transaction</b> or
+              approve in Freighter. Claims require confirmed funding. If signing
+              takes time, several payments may be ready when Stellar confirms.
             </li>
             <li>
               Use <b>Copy link</b> to send each private payslip to its owner.
@@ -62,21 +67,27 @@ export default function Guide() {
               current code before replacing it.
             </li>
             <li>
-              Choose <b>Use a fresh test address</b> to sign with a new account
-              stored here. Or connect a wallet and enter the destination.
-              Stellar USDC accounts need a trustline.
+              For Stellar, choose <b>Use a fresh test address</b> or connect a
+              wallet and enter a destination. Stellar USDC accounts need a
+              trustline. For <Mark name="Base" /> Base, first select{" "}
+              <b>Base Sepolia via CCTP</b> under <b>Destination network</b>.
+              Enter the Base Sepolia address and choose a Stellar signer.
             </li>
             <li>
-              For <Mark name="Base" /> <b>Base Sepolia via CCTP</b>, enter a
-              Base Sepolia address. Claiming burns USDC on Stellar. You’ll need
-              a Base wallet with test ETH to complete the transfer.
+              Choose <b>Claim</b> beside a ready note. Check the run, network
+              and destination before signing. Repeat for each note before
+              expiry. For Base, this burns USDC on Stellar.
             </li>
             <li>
-              Choose <b>Claim</b> beside a ready note and approve the
-              transaction. A proof shows you can spend that note at the chosen
-              destination. Repeat for each note before expiry. For CCTP, wait
-              for <Mark name="Circle" /> Circle to confirm, then choose{" "}
-              <b>Receive on Base Sepolia</b>.
+              Save the Stellar burn hash separately before switching devices.
+              The backup contains your pay code and secret. Once the burn leaves
+              testnet event history, restoring the backup alone may leave the
+              Receive button unavailable.
+            </li>
+            <li>
+              Wait for <Mark name="Circle" /> Circle’s attestation, then choose{" "}
+              <b>Receive on Base Sepolia</b> with a Base wallet holding test
+              ETH. Check the submitted transaction on BaseScan for confirmation.
             </li>
             <li>
               Check the public receipt with the <b>Run #</b> link. Claim
@@ -90,6 +101,18 @@ export default function Guide() {
         </section>
       </article>
       <section className="help">
+        <h2>What others can see</h2>
+        <p>
+          This browser stores test wallet keys, the employee secret and saved
+          payslip links in plaintext. Keep access to this browser private.
+          Friendbot funding is public, even for a fresh address.
+        </p>
+        <p>
+          The Stellar RPC provider can group the spent checks your browser makes
+          when it opens a payslip. Anyone with the link can infer how many notes
+          the run contains. One person can have several notes, so that count may
+          differ from the number of people.
+        </p>
         <h2>If confirmation takes too long</h2>
         <p>
           Reopen Pay a team in the same browser and choose <b>Check run</b>{" "}
@@ -99,7 +122,8 @@ export default function Guide() {
         <p>
           After expiry, anyone can submit <b>Reclaim for employer</b> on the run
           page. The employer receives any remaining funds, including leftover
-          buffer and yield.
+          buffer and yield. Blend losses can leave fractional pool shares that
+          delay reclaim.
         </p>
       </section>
     </>

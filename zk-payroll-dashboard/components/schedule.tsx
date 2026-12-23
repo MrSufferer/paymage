@@ -8,6 +8,7 @@ export function Schedule({
   parts,
   token,
   start,
+  fixed,
   step,
   expires,
 }: {
@@ -15,16 +16,26 @@ export function Schedule({
   parts: ReturnType<typeof split>["parts"];
   token: Token;
   start: number;
+  fixed: boolean;
   step: number;
   expires: bigint;
 }) {
   return (
     <section className="schedule">
-      <h2>Unlock preview</h2>
+      <h2 aria-live="polite">
+        {fixed ? "Fixed unlock times" : "Unlock preview"}
+      </h2>
       <p>
-        Estimated in {Intl.DateTimeFormat().resolvedOptions().timeZone}. Each
-        note needs a separate claim.
+        {fixed
+          ? "The first unlock was set when proof preparation began."
+          : "These estimates become fixed after the balance check, when the browser starts preparing the proof. The first unlock is set to that moment."}{" "}
+        Claims require confirmed funding. Signing delays can leave several
+        payments ready at once.
       </p>
+      <small>
+        Times in {Intl.DateTimeFormat().resolvedOptions().timeZone}. Each note
+        needs a separate claim.
+      </small>
       {people.map((person, index) => {
         const notes = parts.filter((part) => part.person === index);
         return (
@@ -35,10 +46,7 @@ export function Schedule({
             </summary>
             {notes.map(({ amount, tranche }, i) => (
               <div key={i} className="amount-line">
-                <span>
-                  {tranche === 0 && "At funding · "}
-                  {date(BigInt(start + tranche * step))}
-                </span>
+                <span>{date(BigInt(start + tranche * step))}</span>
                 <b>
                   {display(amount)} {token}
                 </b>

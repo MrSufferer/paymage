@@ -83,7 +83,7 @@ export default function Pay() {
   const [retry, setRetry] = useState<FundingForm>();
   const [myCode, setMyCode] = useState("");
   const [stage, setStage] = useState(0);
-  const [estimate, setEstimate] = useState(0);
+  const [timing, setTiming] = useState({ start: 0, fixed: false });
   const title = useRef<HTMLHeadingElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
   const [confirmed, setConfirmed] = useState("");
@@ -110,7 +110,7 @@ export default function Pay() {
       : "";
   function move(next: number) {
     setError("");
-    setEstimate(now());
+    setTiming({ start: now(), fixed: false });
     setStage(next);
     requestAnimationFrame(() => title.current?.focus());
   }
@@ -172,6 +172,7 @@ export default function Pay() {
           if (status === "funded") return true;
           if (status === "failed") {
             discard(entry);
+            setTiming({ start: now(), fixed: false });
             setRetry(entry.pending?.form);
             setError(failedMessage);
           } else if (removeExpired) {
@@ -241,7 +242,7 @@ export default function Pay() {
             " plus network fees. Top up the wallet or reduce the payroll.",
         );
       const start = now();
-      setEstimate(start);
+      setTiming({ start, fixed: true });
       const expires = BigInt(start + duration);
       if (start + step * (Number(count) - 1) >= expires)
         throw Error("All tranches must unlock before expiry.");
@@ -284,7 +285,12 @@ export default function Pay() {
             " " +
             token +
             (earn ? " including the 0.0001 XLM Blend buffer." : ".") +
-            " Expires " +
+            "\nFirst unlock fixed at " +
+            date(BigInt(start)) +
+            (Number(count) > 1
+              ? ". Signing delays can leave several payments ready at confirmation."
+              : ".") +
+            " Claims require confirmed funding. Expires " +
             date(expires) +
             ".",
           (hash, maxTime) => {
@@ -323,6 +329,7 @@ export default function Pay() {
       );
       refresh();
     } catch (e) {
+      setTiming({ start: now(), fixed: false });
       const detail = message(e);
       setError(
         detail === "Signature rejected."
@@ -621,9 +628,8 @@ export default function Pay() {
             {stage === 1 && (
               <>
                 <p>
-                  Tranches divide each salary into payments. The first unlocks
-                  at funding, then one per interval. Allow at least 31 days for
-                  expiry.
+                  Tranches divide each salary into payments, one per interval.
+                  Allow at least 31 days for expiry.
                 </p>
                 <div className="fields">
                   <label>
@@ -717,9 +723,10 @@ export default function Pay() {
                 people={people}
                 parts={plan.parts}
                 token={token}
-                start={estimate}
+                start={timing.start}
+                fixed={timing.fixed}
                 step={step}
-                expires={BigInt(estimate + duration)}
+                expires={BigInt(timing.start + duration)}
               />
             )}
           </div>

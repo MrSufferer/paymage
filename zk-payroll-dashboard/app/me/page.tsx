@@ -371,7 +371,11 @@ function Payslip({
           display(note.amount) +
           " " +
           run.token +
+          " from run #" +
+          slip.run +
           " to " +
+          (base ? "Base Sepolia via CCTP" : "Stellar Testnet") +
+          "\n" +
           destination.trim(),
         () => setBusy("signature"),
         undefined,
