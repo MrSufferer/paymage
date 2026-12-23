@@ -10,9 +10,9 @@ import {
   useWallet,
 } from "@/components/shell";
 import { Burn } from "@/components/burn";
+import { contract } from "@/lib/config";
 import {
   claims,
-  contract,
   getRun,
   i128,
   payout,

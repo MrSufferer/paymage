@@ -12,8 +12,6 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN mkdir -p public
 ENV NEXT_TELEMETRY_DISABLED 1
-ARG NEXT_PUBLIC_PAYROLL_CONTRACT
-ARG NEXT_PUBLIC_LIVE_RUN
 ENV DOCKER_BUILD=1
 RUN npm run build
 

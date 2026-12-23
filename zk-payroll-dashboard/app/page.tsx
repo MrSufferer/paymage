@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { liveRun } from "@/lib/config";
 import { ArrowRight, LockKeyhole, Globe2, Orbit } from "lucide-react";
 
 export default function Home() {
@@ -21,10 +22,7 @@ export default function Home() {
             Get paid <ArrowRight />
           </Link>
         </div>
-        <Link
-          className="live"
-          href={"/run/" + (process.env.NEXT_PUBLIC_LIVE_RUN || "0")}
-        >
+        <Link className="live" href={"/run/" + liveRun}>
           <Globe2 /> View a live run
         </Link>
       </div>

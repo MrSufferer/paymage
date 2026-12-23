@@ -15,10 +15,8 @@ import {
   TransactionFailed,
 } from "./stellar/transactions";
 import type { Token } from "./payroll";
+import { contract } from "./config";
 
-export const contract =
-  process.env.NEXT_PUBLIC_PAYROLL_CONTRACT ||
-  "CAWYAF4ZJTD6AKEBYGRV7NPLAWO6WPRSMROYNNCMGW66HH6QNY56TE7P";
 const server = new rpc.Server("https://soroban-testnet.stellar.org");
 export type Run = {
   employer: string;
@@ -84,7 +82,7 @@ export function payout(base: boolean, destination: string) {
 
 function operation(method: string, args: xdr.ScVal[]) {
   if (!StrKey.isValidContract(contract))
-    throw Error("Configure NEXT_PUBLIC_PAYROLL_CONTRACT for testnet.");
+    throw Error("Invalid testnet payroll contract in lib/config.ts.");
   return new Contract(contract).call(method, ...args);
 }
 

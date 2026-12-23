@@ -1,9 +1,5 @@
 services:
   app:
-    build:
-      context: .
-      args:
-        - NEXT_PUBLIC_PAYROLL_CONTRACT
-        - NEXT_PUBLIC_LIVE_RUN
+    build: .
     ports:
       - "3300:3300"

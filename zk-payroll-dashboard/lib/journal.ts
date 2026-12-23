@@ -1,4 +1,5 @@
-import { recover, contract } from "./chain";
+import { recover } from "./chain";
+import { contract } from "./config";
 import { fragment, parseSlip, type Draft } from "./payroll";
 
 const prefix = "paymage:fund:" + contract + ":";
