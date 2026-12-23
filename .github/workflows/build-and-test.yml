@@ -35,7 +35,3 @@ jobs:
         env:
           SKIP_CIRCOM_COMPILE: "1"
         run: cargo test --workspace --exclude e2e-tests
-      - name: Test prover service bin
-        env:
-          SKIP_CIRCOM_COMPILE: "1"
-        run: cargo test -p e2e-tests --bin payroll_prover_service

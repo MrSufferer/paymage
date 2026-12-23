@@ -1,0 +1,32 @@
+# The real circom-groth16-verifier contract, compiled with the PayrollFund key so
+# the end-to-end tests can run both payroll verifiers in one Env.
+[package]
+name = "payroll-fund-verifier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+build = "../../../contracts/circom-groth16-verifier/build.rs"
+
+[lib]
+path = "../../../contracts/circom-groth16-verifier/src/lib.rs"
+doctest = false
+test = false
+
+[dependencies]
+# workspace
+contract-types = { workspace = true }
+
+# external
+soroban-sdk = { workspace = true, features = ["alloc"] }
+
+[build-dependencies]
+# workspace
+circuit-keys = { workspace = true }
+
+# external
+ark-bn254 = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

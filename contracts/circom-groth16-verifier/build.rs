@@ -5,7 +5,7 @@
 //! output directory.  `lib.rs` includes that file at compile time, embedding
 //! the verification key as static byte arrays with no persistent storage.
 //!
-//! If `VERIFIER_VK_JSON` is not set the script writes zero-filled placeholder
+//! If the variable is not set the script writes zero-filled placeholder
 //! constants so that the crate still compiles for `cargo check` and unit tests
 //! that call `verify_with_vk` directly.
 //!
@@ -22,16 +22,36 @@ use ark_bn254::{g1::G1Affine, g2::G2Affine};
 use serde_json::Value;
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=VERIFIER_VK_JSON");
+    // Another package may compile this same verifier with its own key (see
+    // e2e-tests/verifiers); it names the key in VERIFIER_VK_JSON_<PACKAGE>.
+    let package = env::var("CARGO_PKG_NAME").expect("CARGO_PKG_NAME not set");
+    let own = package == "circom-groth16-verifier";
+    let var = if own {
+        "VERIFIER_VK_JSON".to_string()
+    } else {
+        format!(
+            "VERIFIER_VK_JSON_{}",
+            package.to_uppercase().replace('-', "_")
+        )
+    };
+    println!("cargo:rerun-if-env-changed={var}");
+    // The unit tests need dev-dependencies that only this crate has.
+    println!("cargo:rustc-check-cfg=cfg(verifier_tests)");
+    if own {
+        println!("cargo:rustc-cfg=verifier_tests");
+    }
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
 
     // .cargo/config.toml sets VERIFIER_VK_JSON for local builds.
     // On CI fast paths (no circom), the file may not exist.
-    let path = env::var("VERIFIER_VK_JSON")
-        .map(PathBuf::from)
-        .ok()
-        .filter(|p| p.exists());
+    let path = env::var(&var).map(PathBuf::from).ok();
+    // The key may not be generated yet on a first build: keep watching it, so
+    // the placeholder is replaced on the next one.
+    if let Some(path) = path.as_ref().filter(|_| !own) {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let path = path.filter(|p| p.exists());
 
     if let Some(path) = path {
         println!("cargo:rerun-if-changed={}", path.display());

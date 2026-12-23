@@ -1854,11 +1854,9 @@ dependencies = [
  "asp-non-membership",
  "circom-groth16-verifier",
  "circuits",
- "contract-types",
  "num-bigint",
- "payroll",
+ "payroll-e2e",
  "pool",
- "prover",
  "serde_json",
  "soroban-sdk",
  "soroban-utils",
@@ -3543,6 +3541,47 @@ name = "payroll"
 version = "0.1.0"
 dependencies = [
  "contract-types",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "payroll-claim-verifier"
+version = "0.1.0"
+dependencies = [
+ "ark-bn254 0.6.0",
+ "circuit-keys",
+ "contract-types",
+ "serde_json",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "payroll-e2e"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ark-bn254 0.6.0",
+ "ark-ff 0.6.0",
+ "ark-std 0.6.0",
+ "circuit-keys",
+ "circuits",
+ "contract-types",
+ "payroll",
+ "payroll-claim-verifier",
+ "payroll-fund-verifier",
+ "poseidon-wasm",
+ "soroban-sdk",
+ "zkhash",
+]
+
+[[package]]
+name = "payroll-fund-verifier"
+version = "0.1.0"
+dependencies = [
+ "ark-bn254 0.6.0",
+ "circuit-keys",
+ "contract-types",
+ "serde_json",
  "soroban-sdk",
 ]
 
