@@ -6,6 +6,7 @@ import {
   useEffect,
   useRef,
   useCallback,
+  useSyncExternalStore,
 } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -24,6 +25,13 @@ const Context = createContext<Session>({
   refresh: () => {},
   approve: async () => false,
 });
+const subscribe = () => () => {};
+export const useHydrated = () =>
+  useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  );
 export const useWallet = () => useContext(Context);
 export const message = (error: unknown) =>
   error instanceof Error ? error.message : "Please try again.";
@@ -74,7 +82,7 @@ export function CopyButton({
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const dialog = useRef<HTMLDialogElement>(null);
-  const resolve = useRef<(approved: boolean) => void>();
+  const resolve = useRef<((approved: boolean) => void) | undefined>(undefined);
   const [prompt, setPrompt] = useState({
     title: "",
     description: "",
@@ -98,8 +106,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState("");
   const [amount, setAmount] = useState("10");
   const [open, setOpen] = useState(false);
-  const [interactive, setInteractive] = useState(false);
-  useEffect(() => setInteractive(true), []);
+  const interactive = useHydrated();
   const refresh = useCallback(() => {
     if (wallet)
       account(wallet.address)

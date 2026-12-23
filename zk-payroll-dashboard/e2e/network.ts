@@ -111,7 +111,7 @@ export class Ledger {
           expect(
             Keypair.fromPublicKey(tx.source).verify(
               tx.hash(),
-              tx.signatures[0].signature(),
+              tx.signatures[0].signature,
             ),
           ).toBe(true);
           const [trust, swap] = tx.operations;
@@ -195,20 +195,23 @@ export class Ledger {
       }
       const envelope = params.transaction;
       const tx = new Transaction(envelope, Networks.TESTNET);
-      const hash = tx.hash().toString("hex");
+      const hash = Buffer.from(tx.hash()).toString("hex");
       const op = tx.operations[0];
-      if (op.type !== "invokeHostFunction")
+      if (
+        op.type !== "invokeHostFunction" ||
+        op.func.type !== "hostFunctionTypeInvokeContract"
+      )
         throw Error("Expected contract invocation");
-      const invocation = op.func.invokeContract();
-      const fn = invocation.functionName().toString();
-      const args = invocation.args();
-      const current = xdr.ScVal.scvAddress(invocation.contractAddress());
+      const invocation = op.func.invokeContract;
+      const fn = invocation.functionName.toString();
+      const args = invocation.args;
+      const current = xdr.ScVal.scvAddress(invocation.contractAddress);
       expect(scValToNative(current)).toBe(contract);
       function derive(employer: xdr.ScVal, root: xdr.ScVal) {
         const payload = xdr.ScVal.scvVec([current, employer, root]).toXDR();
         return createHash("sha256").update(payload).digest().readBigUInt64BE(0);
       }
-      let value = xdr.ScVal.scvVoid();
+      let value: xdr.ScVal = xdr.ScVal.scvVoid();
       if (fn !== "run_id" && fn !== "fund")
         expect(scValToNative(args[0])).toBe(this.id);
       switch (fn) {
@@ -259,7 +262,7 @@ export class Ledger {
       expect(
         Keypair.fromPublicKey(tx.source).verify(
           tx.hash(),
-          tx.signatures[0].signature(),
+          tx.signatures[0].signature,
         ),
       ).toBeTruthy();
       if (fn === "fund" || fn === "claim") {
@@ -277,7 +280,7 @@ export class Ledger {
         const n = scValToNative(nullifier);
         expect(this.spent.has(n)).toBe(false);
         this.spent.add(n);
-        if (this.run.earn.b())
+        if (scValToNative(this.run.earn))
           this.run.shares = i128(
             BigInt(scValToNative(this.run.shares)) -
               BigInt(scValToNative(amount)),
@@ -286,9 +289,7 @@ export class Ledger {
           scValToNative(this.run.claimed) + scValToNative(amount),
         );
         this.events.push({
-          contractId: scValToNative(
-            xdr.ScVal.scvAddress(invocation.contractAddress()),
-          ),
+          contractId: scValToNative(current),
           topic: [
             base64(xdr.ScVal.scvSymbol("note_claimed_event")),
             base64(run),
@@ -321,7 +322,9 @@ export class Ledger {
       expires_at,
       earn,
       claimed: i128(0n),
-      shares: earn.b() ? i128(BigInt(scValToNative(total)) + 1000n) : i128(0n),
+      shares: scValToNative(earn)
+        ? i128(BigInt(scValToNative(total)) + 1000n)
+        : i128(0n),
       reclaimed: bool(false),
     };
 

@@ -3,7 +3,13 @@ import { useEffect, useState } from "react";
 import { Explorer, RunNumber } from "@/components/explorer";
 import { Plus, Trash2, ArrowRight, LockKeyhole } from "lucide-react";
 import { xdr } from "@stellar/stellar-sdk";
-import { CopyButton, date, message, useWallet } from "@/components/shell";
+import {
+  CopyButton,
+  date,
+  message,
+  useHydrated,
+  useWallet,
+} from "@/components/shell";
 import {
   display,
   baseUnits,
@@ -62,7 +68,8 @@ export default function Pay() {
   const [earn, setEarn] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState<Entry[]>([]);
+  const hydrated = useHydrated();
+  const [saved, setSaved] = useState<Entry[]>();
   const [myCode, setMyCode] = useState("");
   const plan = preview(people, token, Number(count));
 
@@ -79,9 +86,7 @@ export default function Pay() {
     }
   }
   useEffect(() => {
-    const list = entries();
-    setSaved(list);
-    for (const entry of list)
+    for (const entry of entries())
       if (entry.pending) {
         checkFunding(entry)
           .then(() => setSaved(entries()))
@@ -209,7 +214,7 @@ export default function Pay() {
   return (
     <>
       <h1>Pay a team</h1>
-      {saved.map((entry) => (
+      {(saved ?? (hydrated ? entries() : [])).map((entry) => (
         <section className="panel saved" key={entry.run}>
           {entry.pending ? (
             <>

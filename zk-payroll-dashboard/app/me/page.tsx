@@ -90,20 +90,21 @@ export default function Me() {
       setHash(location.hash);
       setInfo(undefined);
       setError("");
+      setLoading(!!location.hash);
     };
     sync();
     localIdentity()
       .then(setPerson)
-      .catch(() => setError("Could not load your pay code. Restore a backup."))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        setError("Could not load your pay code. Restore a backup.");
+        setLoading(false);
+      });
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, []);
   useEffect(() => {
     if (!hash || !person) return;
     let current = true;
-    setLoading(true);
-    setError("");
     openSlip(hash, person.secret)
       .then((data) => {
         if (current) setInfo(data);
@@ -118,6 +119,12 @@ export default function Me() {
       current = false;
     };
   }, [person, hash, revision]);
+
+  function reload() {
+    setLoading(true);
+    setError("");
+    setRevision((r) => r + 1);
+  }
 
   async function restore(input: HTMLInputElement) {
     const selected = input.files?.[0];
@@ -139,6 +146,7 @@ export default function Me() {
       )
         return;
       localStorage.setItem(employeeKey, String(next.secret));
+      setLoading(!!hash);
       setInfo(undefined);
       setPerson(next);
       setError("");
@@ -215,13 +223,11 @@ export default function Me() {
               key={hash + person.code}
               info={info}
               secret={person.secret}
-              reload={() => setRevision((r) => r + 1)}
+              reload={reload}
             />
           )}
           {hash && !loading && !info && (
-            <button onClick={() => setRevision(revision + 1)}>
-              Check again
-            </button>
+            <button onClick={reload}>Check again</button>
           )}
         </section>
       </div>

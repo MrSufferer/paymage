@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { use, useState, useEffect } from "react";
 import { Globe2, LockKeyhole } from "lucide-react";
 import { date, message, useClock, useWallet } from "@/components/shell";
 import { display, earnBuffer, runId } from "@/lib/payroll";
@@ -14,24 +14,33 @@ import {
 import { contract } from "@/lib/config";
 import { Explorer, RunNumber } from "@/components/explorer";
 
-export default function PublicRun({ params }: { params: { id: string } }) {
+export default function PublicRun({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id: runNumber } = use(params);
+  return <RunDetails key={runNumber} runNumber={runNumber} />;
+}
+
+function RunDetails({ runNumber }: { runNumber: string }) {
   const { wallet, refresh } = useWallet();
   const time = useClock();
   const [run, setRun] = useState<Run>();
   const [events, setEvents] = useState<Claim[]>([]);
   const [fundingHash, setFundingHash] = useState<string>();
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState("");
+  const [busy, setBusy] = useState("Reading testnet…");
   const [revision, setRevision] = useState(0);
+  function reload() {
+    setError("");
+    setBusy("Reading testnet…");
+    setRevision(revision + 1);
+  }
   useEffect(() => {
     let active = true;
-    setError("");
-    setRun(undefined);
-    setEvents([]);
-    setFundingHash(undefined);
-    setBusy("Reading testnet…");
     async function load() {
-      const id = runId.safeParse(params.id);
+      const id = runId.safeParse(runNumber);
       if (!id.success) throw Error("Invalid run number.");
       const result = await getRun(id.data);
       if (active) setRun(result);
@@ -51,7 +60,7 @@ export default function PublicRun({ params }: { params: { id: string } }) {
     return () => {
       active = false;
     };
-  }, [params.id, revision]);
+  }, [runNumber, revision]);
 
   async function reclaim() {
     if (!wallet)
@@ -62,11 +71,11 @@ export default function PublicRun({ params }: { params: { id: string } }) {
       await submit(
         wallet,
         "reclaim",
-        [u64(BigInt(params.id))],
+        [u64(BigInt(runNumber))],
         "Return the remaining funds to the employer.",
       );
       refresh();
-      setRevision(revision + 1);
+      reload();
     } catch (e) {
       setError(message(e));
       setBusy("");
@@ -76,7 +85,7 @@ export default function PublicRun({ params }: { params: { id: string } }) {
   return (
     <>
       <div className="actions run-title">
-        <RunNumber page id={params.id} />
+        <RunNumber page id={runNumber} />
       </div>
       <div role="status">{busy}</div>
       {error && <p role="alert">{error}</p>}
@@ -182,7 +191,7 @@ export default function PublicRun({ params }: { params: { id: string } }) {
           </aside>
         </div>
       )}
-      <button disabled={!!busy} onClick={() => setRevision(revision + 1)}>
+      <button disabled={!!busy} onClick={reload}>
         Refresh run
       </button>
     </>

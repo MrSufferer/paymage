@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 3300",
-    "build": "next build",
+    "dev": "next dev --webpack -p 3300",
+    "build": "next build --webpack",
     "start": "next start -p 3300",
-    "lint": "next lint --dir app --dir lib --dir components --dir e2e --dir __tests__",
+    "lint": "eslint app lib components e2e __tests__",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
@@ -14,23 +14,31 @@
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.2.5",
-    "@stellar/freighter-api": "^6.0.1",
-    "@stellar/stellar-sdk": "^14.5.0",
-    "lucide-react": "^0.330.0",
-    "next": "14.2.35",
-    "react": "^18",
-    "react-dom": "^18",
+    "@stellar/freighter-api": "^6.0.2",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "lucide-react": "^0.577.0",
+    "next": "16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",
-    "@types/node": "^20.19.33",
-    "@types/react": "^18",
-    "@types/react-dom": "^18",
-    "eslint": "^8.57.1",
-    "eslint-config-next": "14.2.35",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "16.5.3",
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "typescript": "^5.9.3",
     "vitest": "^4.0.18"
+  },
+  "overrides": {
+    "@stellar/stellar-sdk": {
+      "axios": "1.23.0"
+    },
+    "@stellar/freighter-api": {
+      "semver": "7.8.6"
+    }
   }
 }

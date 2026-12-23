@@ -9,7 +9,13 @@ import {
   StrKey,
   xdr,
 } from "@stellar/stellar-sdk";
-import { account, builder, tokens, type Wallet } from "./wallet";
+import {
+  account,
+  builder,
+  tokens,
+  transactionHash,
+  type Wallet,
+} from "./wallet";
 import { submitAndConfirmSorobanTransaction } from "./stellar/transactions";
 import type { Token } from "./payroll";
 import { contract } from "./config";
@@ -136,7 +142,7 @@ export async function submit(
       "Testnet simulation failed. Check balances, unlock times and run status.",
     );
   });
-  const hash = prepared.hash().toString("hex");
+  const hash = transactionHash(prepared);
   beforeSign?.(hash);
   const signed = await wallet.sign(prepared, summary).catch((error) => {
     onRejected?.();

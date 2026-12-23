@@ -10,6 +10,11 @@ import {
 import { display, parseAmount } from "./payroll";
 
 export const networkPassphrase = Networks.TESTNET;
+export function transactionHash(tx: Transaction) {
+  return Array.from(tx.hash(), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
 const horizon = "https://horizon-testnet.stellar.org";
 const issuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 const usdc = new Asset("USDC", issuer);
@@ -91,7 +96,7 @@ export async function connect(
       if (signed.error || !signed.signedTxXdr)
         throw Error("Signature rejected.");
       const result = new Transaction(signed.signedTxXdr, networkPassphrase);
-      if (!result.hash().equals(tx.hash()))
+      if (transactionHash(result) !== transactionHash(tx))
         throw Error("Freighter returned a different transaction.");
       return result;
     },

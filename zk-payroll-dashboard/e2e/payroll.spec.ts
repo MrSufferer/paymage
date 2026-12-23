@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { scValToNative } from "@stellar/stellar-sdk";
 import { contract, liveRun } from "../lib/config";
 import { Ledger } from "./network";
 import { mkdir } from "node:fs/promises";
@@ -88,7 +89,7 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
   await sign(page, "Prove and fund");
   const link = page.getByRole("link", { name: "Open payslip" });
   await expect(link).toBeVisible();
-  expect(ledger.run.earn.b()).toBeTruthy();
+  expect(scValToNative(ledger.run.earn)).toBe(true);
   const url = new URL((await link.getAttribute("href"))!);
   expect(url.search).toBe("");
   expect(url.hash.length).toBeGreaterThan(100);
