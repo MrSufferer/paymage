@@ -45,11 +45,11 @@ export function TeamImport({
       <dialog ref={dialog} aria-labelledby="import-title">
         <h2 id="import-title">Paste team</h2>
         <p>
-          Use commas or tabs, one person per line. A header is optional.
-          Salaries are in {token}.
+          Enter name, pay code and salary in {token}, one person per line. Use
+          commas or tabs. A header is optional.
         </p>
         <label>
-          Name, pay code, salary
+          Team rows
           <textarea
             rows={5}
             value={text}

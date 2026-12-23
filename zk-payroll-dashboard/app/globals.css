@@ -263,7 +263,7 @@ button:active:not(:disabled),
   outline: 3px solid #007268;
   outline-offset: 3px;
 }
-:disabled {
+button:disabled {
   cursor: not-allowed;
   opacity: 0.65;
 }
@@ -486,7 +486,7 @@ hr {
   border-top: 5px solid var(--accent);
 }
 .preview-status {
-  min-height: 200px;
+  min-height: 116px;
 }
 .live {
   gap: 8px;
@@ -668,6 +668,15 @@ dialog[open] {
     border-left: none;
     border-top: 2px dashed var(--line);
   }
+  .page-title.row > .actions {
+    display: contents;
+  }
+  .page-title.row h1 {
+    width: 100%;
+  }
+  .page-title.row {
+    justify-content: flex-start;
+  }
   .page-title {
     margin-bottom: 16px;
   }
@@ -685,10 +694,28 @@ dialog[open] {
     padding-inline: 8px;
   }
   .preview-status {
-    min-height: 130px;
+    min-height: 96px;
   }
 }
 @media (max-width: 600px) {
+  .bar:has(.wallet [aria-expanded]) .wallet {
+    width: auto;
+    margin-left: auto;
+  }
+  .wallet button[aria-expanded] {
+    font-size: 14px;
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .bar:has(.wallet [aria-expanded]) nav {
+    order: 1;
+  }
+  .bar:has(.wallet [aria-expanded]) .brand {
+    font-size: 18px;
+  }
+  .bar:has(.wallet [aria-expanded]) .brand svg {
+    display: none;
+  }
   .bar:has(nav a:nth-child(2)) .network {
     margin-left: auto;
   }
@@ -958,6 +985,10 @@ dialog textarea {
     font-size: 14px;
     padding: 8px;
   }
+  .debit-total {
+    font-size: 19px;
+    text-wrap: balance;
+  }
   .dock button {
     padding-inline: 10px;
   }
@@ -1053,6 +1084,10 @@ dialog textarea {
   .slip-summary {
     padding: 16px;
     gap: 12px;
+  }
+  .slip-summary b {
+    text-wrap: balance;
+    display: block;
   }
   .slip-summary > div:last-child {
     text-align: left;

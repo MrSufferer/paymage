@@ -25,11 +25,11 @@ export default function Guide() {
             </li>
             <li>
               Choose <b>Continue to schedule</b>. For the demo, set{" "}
-              <b>Unlock tranches</b> to 2 and <b>Interval</b> to 5 minutes. Each
-              payment may split into several notes.
+              <b>Unlock tranches</b> to 2, <b>Interval</b> to 5 and <b>Unit</b>{" "}
+              to Minutes. Each payment may split into several notes.
             </li>
             <li>
-              Optional <Mark name="Blend" />{" "}
+              Selecting <Mark name="Blend" />{" "}
               <b>Earn yield with Blend while locked</b> adds a 0.0001 XLM buffer
               for rounding. Pool losses can reduce payouts.
             </li>
@@ -68,14 +68,15 @@ export default function Guide() {
             </li>
             <li>
               For <Mark name="Base" /> <b>Base Sepolia via CCTP</b>, enter a
-              Base Sepolia address. Claiming burns USDC on Stellar. After{" "}
-              <Mark name="Circle" /> Circle confirms, choose{" "}
-              <b>Receive on Base Sepolia</b> using a Base wallet with test ETH.
+              Base Sepolia address. Claiming burns USDC on Stellar. You’ll need
+              a Base wallet with test ETH to complete the transfer.
             </li>
             <li>
               Choose <b>Claim</b> beside a ready note and approve the
               transaction. A proof shows you can spend that note at the chosen
-              destination. Repeat for each note before expiry.
+              destination. Repeat for each note before expiry. For CCTP, wait
+              for <Mark name="Circle" /> Circle to confirm, then choose{" "}
+              <b>Receive on Base Sepolia</b>.
             </li>
             <li>
               Check the public receipt with the <b>Run #</b> link. Claim

@@ -72,7 +72,7 @@ export function CopyButton({
           await navigator.clipboard.writeText(text);
           set("Copied");
         } catch {
-          set("Copy failed");
+          set("Copy failed. Allow clipboard access and retry.");
         }
         setTimeout(() => set(""), 2500);
       }}
@@ -207,7 +207,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
               {wallet ? (
                 <button aria-expanded={open} onClick={() => setOpen(!open)}>
                   <WalletCards />
-                  {wallet.address.slice(0, 5)}…{wallet.address.slice(-4)}
+                  <span>
+                    {wallet.address.slice(0, 5)}…{wallet.address.slice(-4)}
+                  </span>
                   <ChevronDown />
                 </button>
               ) : (

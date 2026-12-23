@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BookOpen, ChevronRight } from "lucide-react";
 import { useHydrated } from "./shell";
 import { employeeKey } from "@/lib/payroll";
@@ -56,13 +56,16 @@ function Steps({ manual }: { manual: boolean }) {
     }
   }, [step]);
 
-  function show(index: number | null) {
-    setStep(index);
-    requestAnimationFrame(() =>
-      (index === null ? reopen : heading).current?.focus({
+  const interacted = useRef(false);
+  useLayoutEffect(() => {
+    if (interacted.current)
+      (step === null ? reopen : heading).current?.focus({
         preventScroll: true,
-      }),
-    );
+      });
+  }, [step]);
+  function show(index: number | null) {
+    interacted.current = true;
+    setStep(index);
   }
   if (step === null)
     return (

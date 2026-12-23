@@ -226,6 +226,7 @@ export default function Pay() {
     if (!plan.parts || scheduleError)
       return setError(plan.error || scheduleError);
     try {
+      setSaved(entries());
       setBusy("Checking pay codes…");
       const owners = await Promise.all(
         people.map((p) => readCode(p.code.trim())),
@@ -237,7 +238,7 @@ export default function Pay() {
             display(deposit) +
             " " +
             token +
-            " plus network fees.",
+            " plus network fees. Top up the wallet or reduce the payroll.",
         );
       const start = now();
       setEstimate(start);
@@ -322,13 +323,18 @@ export default function Pay() {
       );
       refresh();
     } catch (e) {
-      setError(message(e));
+      const detail = message(e);
+      setError(
+        detail === "Signature rejected."
+          ? detail + " Review the amounts and sign again when ready."
+          : detail,
+      );
     } finally {
       setBusy("");
       setSaved(entries());
     }
   }
-  const pending = existing.some(({ pending }) => {
+  const pending = existing.find(({ pending }) => {
     const form = pending?.form;
     return (
       form &&
@@ -395,7 +401,14 @@ export default function Pay() {
                       onClick={async () => {
                         setError("");
                         setBusy("Checking run…");
-                        if (await check(entry)) refresh();
+                        if (await check(entry)) {
+                          if (pending?.run === entry.run && stage === 2) {
+                            setPeople([blank]);
+                            setStage(0);
+                          }
+                          setConfirmed(entry.run);
+                          refresh();
+                        }
                         setBusy("");
                       }}
                     >
@@ -474,7 +487,13 @@ export default function Pay() {
           void advance();
         }}
       >
-        <fieldset className="panel" disabled={!!busy}>
+        <fieldset
+          className="panel"
+          disabled={!!busy}
+          onChange={() => {
+            if (!pending) setError("");
+          }}
+        >
           <ol className="steps">
             {steps.map((name, i) => (
               <li key={name} aria-current={stage === i ? "step" : undefined}>
@@ -668,7 +687,9 @@ export default function Pay() {
                     </small>
                   </>
                 )}
-                {scheduleError && <p className="warning">{scheduleError}</p>}
+                {scheduleError && !error && (
+                  <p className="warning">{scheduleError}</p>
+                )}
               </>
             )}
             {stage === 2 && (
@@ -754,7 +775,7 @@ export default function Pay() {
                   Claim amounts, destinations and signing wallets are public.
                 </p>
                 {!wallet && <p>Choose a wallet above to sign once.</p>}
-                {pending && (
+                {!!pending && (
                   <p>Check the saved run above before funding again.</p>
                 )}
               </>
@@ -782,7 +803,7 @@ export default function Pay() {
                   : "Pending"}
               </span>
               <button
-                disabled={!!busy || (stage === 2 && pending)}
+                disabled={!!busy || (stage === 2 && !!pending)}
                 className="primary"
                 type="submit"
               >

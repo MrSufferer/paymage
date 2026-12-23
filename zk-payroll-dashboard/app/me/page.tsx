@@ -567,9 +567,9 @@ function Payslip({
           )}
           <section>
             <h2>Payment notes</h2>
-            {available > 0n && <p>Claim each ready note separately.</p>}
+            {available > 0n && <p>Each note needs a separate claim.</p>}
             {!available && next && !expired && (
-              <p>The next note will become ready here at the unlock time.</p>
+              <p>Come back at the next unlock to claim.</p>
             )}
             <div ref={status} tabIndex={-1}>
               <Progress busy={busy} amount={claimAmount} />

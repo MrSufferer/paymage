@@ -162,8 +162,8 @@ function RunDetails({ runNumber }: { runNumber: string }) {
           <section className="panel timeline">
             <h2>Claims</h2>
             <p>
-              Testnet keeps about seven days of events. Open a claim transaction
-              to check the signer and unlock time.
+              Testnet keeps about seven days of events. Open a transaction to
+              check the signer and unlock time.
             </p>
             {run.claimed === 0n && events.length === 0 && <p>No claims yet.</p>}
             <ol>
