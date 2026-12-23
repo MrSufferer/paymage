@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { Explorer, RunNumber } from "@/components/explorer";
 import { Plus, Trash2, ArrowRight, LockKeyhole } from "lucide-react";
 import { xdr } from "@stellar/stellar-sdk";
 import { CopyButton, date, message, useWallet } from "@/components/shell";
@@ -213,15 +213,20 @@ export default function Pay() {
         <section className="panel saved" key={entry.run}>
           {entry.pending ? (
             <>
-              <h2>Awaiting funding · Run #{entry.run}</h2>
+              <div className="actions">
+                Awaiting funding · <RunNumber id={entry.run} />
+              </div>
               <button onClick={() => check(entry)}>Check run</button>
             </>
           ) : (
             <>
-              <h2>
-                Private payslips ·{" "}
-                <Link href={"/run/" + entry.run}>Run #{entry.run}</Link>
-              </h2>
+              <h2>Private payslips</h2>
+              <div className="actions">
+                <RunNumber id={entry.run} />
+                {entry.hash && (
+                  <Explorer value={entry.hash}>Funding transaction</Explorer>
+                )}
+              </div>
               <p>
                 Send each link privately to its owner. These links are saved in
                 this browser.

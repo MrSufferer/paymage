@@ -148,10 +148,12 @@ export async function submit(
 export type Claim = {
   amount: bigint;
   destination: string;
+  domain?: number;
   hash: string;
   nullifier: bigint;
 };
-export async function claims(id: bigint): Promise<Claim[]> {
+export async function runHistory(id: bigint) {
+  let fundingHash: string | undefined;
   const health = await server.getHealth();
   const result: Claim[] = [];
   const filters: rpc.Api.EventFilter[] = [
@@ -159,6 +161,11 @@ export async function claims(id: bigint): Promise<Claim[]> {
       type: "contract",
       contractIds: [contract],
       topics: [
+        [
+          xdr.ScVal.scvSymbol("run_funded_event").toXDR("base64"),
+          u64(id).toXDR("base64"),
+          "*",
+        ],
         [
           xdr.ScVal.scvSymbol("note_claimed_event").toXDR("base64"),
           u64(id).toXDR("base64"),
@@ -183,22 +190,32 @@ export async function claims(id: bigint): Promise<Claim[]> {
         scValToNative(event.topic[1]) !== id
       )
         continue;
+      const name = scValToNative(event.topic[0]);
+      if (name === "run_funded_event") {
+        fundingHash = event.txHash;
+        continue;
+      }
+      if (name !== "note_claimed_event") continue;
       const { payout, amount, nullifier } = scValToNative(event.value);
       const [kind, value] = payout;
       const destination =
         kind === "Stellar"
           ? value
-          : "Domain " +
-            value.domain +
-            " · 0x" +
+          : "0x" +
             Array.from(value.recipient as Uint8Array, (b) =>
               b.toString(16).padStart(2, "0"),
             )
               .join("")
               .slice(value.domain === 6 ? 24 : 0);
-      result.push({ amount, destination, hash: event.txHash, nullifier });
+      result.push({
+        amount,
+        destination,
+        domain: kind === "Cctp" ? value.domain : undefined,
+        hash: event.txHash,
+        nullifier,
+      });
     }
     cursor = response.events.length === 100 ? response.cursor : "";
   } while (cursor);
-  return result;
+  return { fundingHash, claims: result };
 }

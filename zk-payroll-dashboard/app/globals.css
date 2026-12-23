@@ -198,12 +198,40 @@ dialog .actions {
   justify-content: flex-end;
 }
 .hero {
-  min-height: calc(90vh - 218px);
   display: grid;
   grid-template-columns: 1.25fr 1fr;
   align-items: center;
   gap: 36px;
-  padding: 40px 0;
+  padding: 18px 0 54px;
+}
+.guide {
+  border-top: 1px solid var(--line);
+  padding-top: 32px;
+  display: grid;
+  gap: 18px 44px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.guide :is(ol, ul) {
+  line-height: 1.5;
+  margin: 0;
+  padding-left: 22px;
+}
+.guide li {
+  margin-bottom: 8px;
+}
+.guide li::marker {
+  color: var(--accent);
+  font-weight: 700;
+}
+.guide p {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.run-title {
+  margin-bottom: 32px;
+}
+.run-title h1 {
+  margin: 0;
 }
 .hero h1 {
   font-size: clamp(56px, 6.1vw, 88px);
@@ -496,6 +524,10 @@ ul {
   }
 }
 @media (max-width: 720px) {
+  .guide {
+    grid-template-columns: 1fr;
+    margin-top: 20px;
+  }
   main.wrap {
     padding: 32px 0 60px;
   }

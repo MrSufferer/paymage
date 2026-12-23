@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { attestation, provider, receive, type Attestation } from "@/lib/cctp";
 import { message } from "./shell";
+import { Explorer } from "./explorer";
 
 export function Burn({ hash }: { hash: string }) {
   const [data, setData] = useState<Attestation>();
@@ -45,7 +46,9 @@ export function Burn({ hash }: { hash: string }) {
   return (
     <div className="burn">
       <b>USDC burn on Stellar</b>
-      <code>{hash}</code>
+      <code>
+        <Explorer value={hash} />
+      </code>
       {!data && !error && (
         <p role="status">Waiting for Circle’s attestation…</p>
       )}
@@ -64,7 +67,10 @@ export function Burn({ hash }: { hash: string }) {
         <>
           {tx ? (
             <p role="status">
-              Submitted to Base Sepolia <code>{tx}</code>
+              Submitted to Base Sepolia{" "}
+              <code>
+                <Explorer base value={tx} />
+              </code>
             </p>
           ) : provider() ? (
             <button disabled={busy} onClick={mint}>

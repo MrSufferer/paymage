@@ -3,13 +3,23 @@ import { useState, useEffect } from "react";
 import { Globe2, LockKeyhole } from "lucide-react";
 import { date, message, useClock, useWallet } from "@/components/shell";
 import { display, earnBuffer, runId } from "@/lib/payroll";
-import { claims, getRun, submit, u64, type Claim, type Run } from "@/lib/chain";
+import {
+  runHistory,
+  getRun,
+  submit,
+  u64,
+  type Claim,
+  type Run,
+} from "@/lib/chain";
+import { contract } from "@/lib/config";
+import { Explorer, RunNumber } from "@/components/explorer";
 
 export default function PublicRun({ params }: { params: { id: string } }) {
   const { wallet, refresh } = useWallet();
   const time = useClock();
   const [run, setRun] = useState<Run>();
   const [events, setEvents] = useState<Claim[]>([]);
+  const [fundingHash, setFundingHash] = useState<string>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [revision, setRevision] = useState(0);
@@ -18,15 +28,17 @@ export default function PublicRun({ params }: { params: { id: string } }) {
     setError("");
     setRun(undefined);
     setEvents([]);
+    setFundingHash(undefined);
     setBusy("Reading testnet…");
     async function load() {
       const id = runId.safeParse(params.id);
       if (!id.success) throw Error("Invalid run number.");
       const result = await getRun(id.data);
       if (active) setRun(result);
-      if (result.claimed > 0n) {
-        const list = await claims(id.data);
-        if (active) setEvents(list);
+      const history = await runHistory(id.data);
+      if (active) {
+        setEvents(history.claims);
+        setFundingHash(history.fundingHash);
       }
     }
     load()
@@ -63,7 +75,9 @@ export default function PublicRun({ params }: { params: { id: string } }) {
   const expired = run && BigInt(time) >= run.expires_at;
   return (
     <>
-      <h1>Run #{params.id}</h1>
+      <div className="actions run-title">
+        <RunNumber page id={params.id} />
+      </div>
       <div role="status">{busy}</div>
       {error && <p role="alert">{error}</p>}
       {run && (
@@ -100,7 +114,15 @@ export default function PublicRun({ params }: { params: { id: string } }) {
               <dd>{run.earn ? "Enabled" : "Off"}</dd>
             </dl>
             <p>Employer</p>
-            <code>{run.employer}</code>
+            <code>
+              <Explorer value={run.employer} />
+            </code>
+            <div className="actions">
+              <Explorer value={contract}>Payroll contract</Explorer>
+              {fundingHash && (
+                <Explorer value={fundingHash}>Funding transaction</Explorer>
+              )}
+            </div>
             {expired &&
               !run.reclaimed &&
               (run.earn ? run.shares > 0n : run.total > run.claimed) && (
@@ -120,7 +142,18 @@ export default function PublicRun({ params }: { params: { id: string } }) {
                 <b>
                   {display(event.amount)} {run.token}
                 </b>
-                <code>{event.destination}</code>
+                <code>
+                  {event.domain === undefined ? (
+                    <Explorer value={event.destination} />
+                  ) : event.domain === 6 ? (
+                    <Explorer base value={event.destination}>
+                      Base Sepolia · {event.destination}
+                    </Explorer>
+                  ) : (
+                    "Domain " + event.domain + " · " + event.destination
+                  )}
+                </code>
+                <Explorer value={event.hash}>Claim transaction</Explorer>
               </div>
             ))}
             {!busy &&

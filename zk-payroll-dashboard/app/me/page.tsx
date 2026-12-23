@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { Explorer, RunNumber } from "@/components/explorer";
 import { Download, Upload, KeyRound } from "lucide-react";
 import {
   CopyButton,
@@ -13,7 +13,7 @@ import { Burn } from "@/components/burn";
 import { contract } from "@/lib/config";
 import { ensureTrustline, freshWallet, type Wallet } from "@/lib/wallet";
 import {
-  claims,
+  runHistory,
   getRun,
   i128,
   payout,
@@ -66,10 +66,11 @@ async function openSlip(hash: string, secret: bigint): Promise<Checked> {
       );
       if (saved) burns[String(n)] = saved;
     }
-    const events = await claims(slip.run).catch(() => []);
+    const events = await runHistory(slip.run)
+      .then((history) => history.claims)
+      .catch(() => []);
     for (const event of events) {
-      if (event.destination.startsWith("Domain 6 "))
-        burns[String(event.nullifier)] = event.hash;
+      if (event.domain === 6) burns[String(event.nullifier)] = event.hash;
     }
   }
   return { slip, run, nullifiers, spent, burns };
@@ -333,10 +334,10 @@ function Payslip({
   }
   return (
     <>
-      <p>
-        <Link href={"/run/" + slip.run}>Run #{String(slip.run)}</Link> · Expires{" "}
-        {date(run.expires_at)}
-      </p>
+      <div className="actions">
+        <RunNumber id={String(slip.run)} />
+      </div>
+      <p>Expires {date(run.expires_at)}</p>
       {!spent.every(Boolean) && BigInt(time) < run.expires_at && (
         <fieldset disabled={!!busy}>
           {run.token === "USDC" && (
@@ -447,7 +448,9 @@ function Payslip({
           </p>
           {addresses.map((address) => (
             <div key={address}>
-              <code>{address}</code>
+              <code>
+                <Explorer value={address} />
+              </code>
               <CopyButton
                 label="Copy secret"
                 value={() => localStorage.getItem(prefix + address)}
