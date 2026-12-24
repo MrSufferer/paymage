@@ -9,6 +9,8 @@ import {
   useClock,
   useWallet,
 } from "@/components/shell";
+import { Progress } from "@/components/progress";
+import { Mark } from "@/components/mark";
 import { Burn } from "@/components/burn";
 import { contract } from "@/lib/config";
 import { ensureTrustline, freshWallet, type Wallet } from "@/lib/wallet";
@@ -22,6 +24,7 @@ import {
   submit,
   u64,
   u256,
+  type Claim,
   type Run,
 } from "@/lib/chain";
 import {
@@ -66,12 +69,6 @@ async function openSlip(hash: string, secret: bigint): Promise<Checked> {
       );
       if (saved) burns[String(n)] = saved;
     }
-    const events = await runHistory(slip.run)
-      .then((history) => history.claims)
-      .catch(() => []);
-    for (const event of events) {
-      if (event.domain === 6) burns[String(event.nullifier)] = event.hash;
-    }
   }
   return { slip, run, nullifiers, spent, burns };
 }
@@ -84,6 +81,7 @@ export default function Me() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [backedUp, setBackedUp] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const sync = () => {
@@ -149,6 +147,7 @@ export default function Me() {
       setLoading(!!hash);
       setInfo(undefined);
       setPerson(next);
+      setBackedUp(true);
       setError("");
     } catch {
       setError("Invalid backup. Choose the original PayMage backup file.");
@@ -165,88 +164,163 @@ export default function Me() {
     link.href = url;
     link.download = "paymage-backup.json";
     link.click();
+    setBackedUp(true);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  return (
+  const access = (
     <>
-      <h1>Get paid</h1>
-      <div className="grid employee">
-        <section className="panel">
-          <h2>
-            <KeyRound /> Your pay code
-          </h2>
-          <p>Send this code to your employer.</p>
-          {person && (
-            <>
-              <code className="paycode">{person.code}</code>
-              <CopyButton label="Copy pay code" value={person.code} />
-            </>
-          )}
-          <hr />
-          <h2>Browser backup</h2>
-          <p>
-            Your secret lives here. Keep your backup private. Anyone with it and
-            a payslip can claim your pay.
+      <div>
+        <h2>
+          <Download /> Browser backup
+        </h2>
+        <p>
+          Your secret lives in this browser. Anyone with your backup and payslip
+          can claim. Keep them separate.
+        </p>
+        <div className="actions">
+          <button
+            className={!backedUp && !hash ? "primary" : undefined}
+            disabled={!person}
+            onClick={backup}
+          >
+            <Download /> Back up
+          </button>
+          <button onClick={() => file.current?.click()}>
+            <Upload /> Restore
+          </button>
+          <input
+            aria-label="Backup file"
+            ref={file}
+            hidden
+            type="file"
+            accept=".json"
+            onChange={(e) => restore(e.currentTarget)}
+          />
+        </div>
+        {backedUp && (
+          <p role="status">
+            Keep the backup somewhere safe. Share only the pay code.
           </p>
-          <div className="actions">
-            <button disabled={!person} onClick={backup}>
-              <Download />
-              Back up
-            </button>
-            <button onClick={() => file.current?.click()}>
-              <Upload />
-              Restore
-            </button>
-            <input
-              aria-label="Backup file"
-              ref={file}
-              hidden
-              type="file"
-              accept=".json"
-              onChange={(e) => restore(e.currentTarget)}
+        )}
+      </div>
+      <div>
+        <h2>
+          <KeyRound /> Your pay code
+        </h2>
+        <p>Send this code to your employer for a private payslip.</p>
+        {person && (
+          <>
+            <code className="paycode">{person.code}</code>
+            <CopyButton
+              label="Copy pay code"
+              value={person.code}
+              primary={backedUp}
             />
-          </div>
-        </section>
-        <section className="panel">
-          <h2>Private payslip</h2>
-          {loading && <p role="status">Loading and checking…</p>}
-          {error && <p role="alert">{error}</p>}
-          {!loading && !hash && (
-            <p>
-              Open the payslip link from your employer in this browser to see
-              your notes.
-            </p>
-          )}
-          {info && person && (
-            <Payslip
-              key={hash + person.code}
-              info={info}
-              secret={person.secret}
-              reload={reload}
-            />
-          )}
-          {hash && !loading && !info && (
-            <button onClick={reload}>Check again</button>
-          )}
-        </section>
+          </>
+        )}
       </div>
     </>
   );
+  return (
+    <>
+      <div className="page-title">
+        <h1>Get paid</h1>
+      </div>
+      {loading && <p role="status">Loading and checking…</p>}
+      {error && <p role="alert">{error}</p>}
+      {info && person ? (
+        <>
+          <Payslip
+            key={hash + person.code}
+            info={info}
+            secret={person.secret}
+            reload={reload}
+            loading={loading || !!error}
+          />
+          <details className="access panel">
+            <summary>Pay code and browser backup</summary>
+            <div className="access-grid">{access}</div>
+          </details>
+        </>
+      ) : (
+        <>
+          {hash && !loading && (
+            <div className="actions">
+              <button disabled={!person} onClick={reload}>
+                Check again
+              </button>
+              <p>Use Restore below if this browser has a different pay code.</p>
+            </div>
+          )}
+          <section className="panel">
+            <div className="access-grid">{access}</div>
+            {!hash && (
+              <>
+                <div className="seam" />
+                <h2>Private payslip</h2>
+                <p>
+                  Open the payslip link from your employer in this browser to
+                  see your notes. You can choose a wallet when you claim.
+                </p>
+              </>
+            )}
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+
+// A slow or unavailable event scan must not block claims on other notes.
+function useClaimHistory(info: Checked) {
+  const [claims, setClaims] = useState<Claim[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ checked: Checked; failed: boolean }>();
+  useEffect(() => {
+    if (info.run.token !== "USDC" || !info.spent.some(Boolean)) return;
+    let current = true;
+    runHistory(info.slip.run)
+      .then((history) => {
+        if (!current) return;
+        setClaims(history.claims);
+        setResult({ checked: info, failed: false });
+      })
+      .catch(() => {
+        if (current) setResult({ checked: info, failed: true });
+      });
+    return () => {
+      current = false;
+    };
+  }, [info, attempt]);
+
+  function retry() {
+    setResult(undefined);
+    setAttempt((previous) => previous + 1);
+  }
+  return {
+    claims,
+    retry,
+    checking: result?.checked !== info,
+    failed: result?.checked === info && result.failed,
+  };
 }
 
 function Payslip({
   info,
   secret,
   reload,
+  loading,
 }: {
   info: Checked;
   secret: bigint;
   reload: () => void;
+  loading: boolean;
 }) {
   const { wallet, refresh, approve } = useWallet();
   const time = useClock();
   const { slip, run, nullifiers, spent, burns } = info;
+  const history = useClaimHistory(info);
   const prefix =
     "paymage:fresh:" + contract + ":" + slip.run + ":" + nullifiers[0] + ":";
   const [addresses, setAddresses] = useState(() =>
@@ -259,6 +333,10 @@ function Payslip({
   const [destination, setDestination] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [claimAmount, setClaimAmount] = useState("");
+  const [receipts, setReceipts] = useState<Record<number, string>>({});
+  const [uncertain, setUncertain] = useState<Checked>();
+  const status = useRef<HTMLDivElement>(null);
   async function createFresh() {
     setBusy("Funding a fresh test address with Friendbot…");
     setError("");
@@ -280,9 +358,14 @@ function Payslip({
 
   async function claim(i: number) {
     const signer = fresh ?? wallet;
-    if (!signer)
-      return setError("Use a fresh test address or choose a wallet above.");
+    if (!signer) {
+      setError("Use a fresh test address or choose a wallet above.");
+      status.current?.focus();
+      return;
+    }
+    let signed = false;
     const note = slip.notes[i];
+    setClaimAmount(display(note.amount) + " " + run.token);
     const nullifier = nullifiers[i];
     const id = u64(slip.run);
     setError("");
@@ -292,7 +375,7 @@ function Payslip({
       if (fresh && !base && run.token === "USDC") await ensureTrustline(fresh);
       const payoutHash = await read("payout_hash", id, recipient);
       const path = (await hashes()).tree(slip.leaves, note.index);
-      setBusy("Proving in your browser…");
+      setBusy("proof");
       const proof = await prove("Claim", {
         ...path,
         amount: note.amount,
@@ -302,7 +385,7 @@ function Payslip({
         nullifier,
         payoutHash,
       });
-      setBusy("Waiting for signature and confirmation…");
+      setBusy("prepare");
       const { hash } = await submit(
         signer,
         "claim",
@@ -318,9 +401,20 @@ function Payslip({
           display(note.amount) +
           " " +
           run.token +
+          " from run #" +
+          slip.run +
           " to " +
-          destination,
+          (base ? "Base Sepolia via CCTP" : "Stellar Testnet") +
+          "\n" +
+          destination.trim(),
+        () => setBusy("signature"),
+        undefined,
+        () => {
+          signed = true;
+          setBusy("ledger");
+        },
       );
+      setReceipts((previous) => ({ ...previous, [i]: hash }));
       if (base)
         localStorage.setItem(
           "burn:" + contract + ":" + slip.run + ":" + nullifier,
@@ -333,127 +427,300 @@ function Payslip({
       refresh();
       reload();
     } catch (e) {
-      setError(message(e));
+      if (signed) setUncertain(info);
+      setError(
+        message(e) +
+          (signed
+            ? " Refresh notes before trying again."
+            : " Check the destination and try again."),
+      );
     } finally {
       setBusy("");
     }
   }
+  const current = BigInt(time);
+  const expired = current >= run.expires_at || run.reclaimed;
+  const ordered = slip.notes
+    .map((note, i) => {
+      const event = history.claims.find(
+        (claim) => claim.nullifier === nullifiers[i],
+      );
+      const burn =
+        burns[String(nullifiers[i])] ??
+        (event?.domain === 6 ? event.hash : undefined);
+      const receipt = receipts[i] ?? event?.hash;
+      const unknown = run.token === "USDC" && spent[i] && !burn && !receipt;
+      return { note, i, burn, receipt, unknown };
+    })
+    .sort((a, b) => Number(a.note.unlockAt - b.note.unlockAt));
+  const missingHistory = ordered.some(({ unknown }) => unknown);
+  const remaining = ordered.filter(
+    ({ i, note }) => !spent[i] && note.unlockAt < run.expires_at,
+  );
+  const available = expired
+    ? 0n
+    : remaining.reduce(
+        (sum, { note }) => (note.unlockAt <= current ? sum + note.amount : sum),
+        0n,
+      );
+  const next = remaining.find(({ note }) => note.unlockAt > current)?.note;
+  const signer = fresh ?? wallet;
+  const blocked = !!busy || loading || uncertain === info;
+  const complete = spent.every(Boolean);
   return (
     <>
-      <div className="actions">
-        <RunNumber id={String(slip.run)} />
-      </div>
-      <p>Expires {date(run.expires_at)}</p>
-      {!spent.every(Boolean) && BigInt(time) < run.expires_at && (
-        <fieldset disabled={!!busy}>
-          {run.token === "USDC" && (
-            <label>
-              Destination network
-              <select
-                value={base ? "Base" : "Stellar"}
-                onChange={(e) => {
-                  setBase(e.target.value === "Base");
-                  setDestination(
-                    e.target.value === "Stellar" && fresh ? fresh.address : "",
-                  );
-                }}
-              >
-                <option>Stellar</option>
-                <option value="Base">Base Sepolia via CCTP</option>
-              </select>
-            </label>
-          )}
-          <label>
-            {base ? "Base Sepolia address" : "Stellar address"}
-            <input
-              value={destination}
-              readOnly={!base && !!fresh}
-              placeholder={base ? "0x…" : "G… or C…"}
-              onChange={(e) => setDestination(e.target.value)}
-            />
-          </label>
+      <article className="panel payslip reveal">
+        <div className="row">
+          <h2>Private payslip</h2>
           <div className="actions">
-            {!fresh ? (
-              <button onClick={createFresh}>Use a fresh test address</button>
-            ) : (
-              <button
-                onClick={() => {
-                  setFresh(undefined);
-                  if (!base) setDestination("");
-                }}
-              >
-                Stop using fresh address
-              </button>
-            )}
-            {!base && wallet && !fresh && (
-              <button onClick={() => setDestination(wallet.address)}>
-                Use my wallet address
-              </button>
-            )}
+            <RunNumber id={String(slip.run)} />
           </div>
-          {fresh && (
-            <p>
-              Signing with <code>{fresh.address}</code>
-            </p>
-          )}
+        </div>
+        <div className="slip-summary">
+          <div aria-live="polite">
+            <small>
+              {complete
+                ? run.token === "USDC"
+                  ? "All notes claimed on Stellar"
+                  : "All notes claimed"
+                : expired
+                  ? "Claims closed"
+                  : "Available now"}
+            </small>
+            <strong className="amount">
+              <Mark name={run.token} />{" "}
+              {display(
+                complete
+                  ? slip.notes.reduce((sum, n) => sum + n.amount, 0n)
+                  : available,
+              )}{" "}
+              {run.token}
+            </strong>
+          </div>
+          <div>
+            {next && !expired && <b>Next unlock · {date(next.unlockAt)}</b>}
+            <small>
+              {expired ? "Expired" : "Expires"} {date(run.expires_at)}
+            </small>
+          </div>
+        </div>
+        {expired && !complete && (
           <p>
-            Your signing wallet, claim amount and destination are public. Claim
-            to a fresh address for privacy.
-            {!base &&
-              run.token === "USDC" &&
-              " The account needs a Circle USDC trustline."}
+            Unclaimed notes have expired. Contact your employer about missed
+            payments.
           </p>
-        </fieldset>
-      )}
-      {slip.notes.map((note, i) => {
-        const left = note.unlockAt - BigInt(time);
-        const invalid = note.unlockAt >= run.expires_at;
-        const state = spent[i]
-          ? "Claimed"
-          : invalid
-            ? "Unlocks at or after expiry"
-            : BigInt(time) >= run.expires_at
-              ? "Expired"
-              : left > 0n
-                ? "Locked · " + left / 60n + "m " + (left % 60n) + "s"
-                : "Ready";
-        const burn = burns[String(nullifiers[i])];
-        return (
-          <div className="note" key={note.index}>
-            <div className="row">
-              <b>
-                {display(note.amount)} {run.token}
-              </b>
-              <span>{state}</span>
-              {state === "Ready" && (
-                <button
-                  className="primary"
-                  disabled={!!busy}
-                  onClick={() => claim(i)}
-                >
-                  Claim
-                </button>
+        )}
+        {complete && (
+          <p>
+            Follow the run link for the public record.{" "}
+            {run.token === "USDC" &&
+              "A Stellar claim alone does not confirm receipt on Base Sepolia. Check your Base transaction separately."}
+          </p>
+        )}
+        <div className="seam" />
+        <div className={available ? "claim-layout" : undefined}>
+          {available > 0n && (
+            <fieldset disabled={blocked}>
+              <h2>Where should we send your pay?</h2>
+              {run.token === "USDC" && (
+                <>
+                  <label>
+                    Destination network
+                    <span className="token-select">
+                      <Mark name={base ? "Base" : "XLM"} />
+                      <select
+                        value={base ? "Base" : "Stellar"}
+                        onChange={(e) => {
+                          setBase(e.target.value === "Base");
+                          setDestination(
+                            e.target.value === "Stellar" && fresh
+                              ? fresh.address
+                              : "",
+                          );
+                        }}
+                      >
+                        <option>Stellar</option>
+                        <option value="Base">Base Sepolia via CCTP</option>
+                      </select>
+                    </span>
+                  </label>
+                  {base ? (
+                    <p>
+                      <Mark name="Circle" /> CCTP burns USDC on Stellar. After
+                      Circle confirms, use a Base Sepolia wallet with test ETH
+                      to receive USDC at the address below.
+                    </p>
+                  ) : (
+                    <p>
+                      The receiving account needs a Circle USDC trustline. A
+                      fresh address may ask you to sign for one.
+                    </p>
+                  )}
+                </>
               )}
+              <p>
+                A fresh test address reduces reuse. Friendbot funds it and this
+                browser stores its key.{" "}
+                {base
+                  ? "It signs on Stellar. Your Base address receives the USDC."
+                  : "It signs and receives this payment."}
+              </p>
+              <div className="actions">
+                {!fresh ? (
+                  <button
+                    className={!destination && !base ? "primary" : undefined}
+                    onClick={createFresh}
+                  >
+                    Use a fresh test address
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setFresh(undefined);
+                      if (!base) setDestination("");
+                    }}
+                  >
+                    Stop using fresh address
+                  </button>
+                )}
+                {!base && wallet && !fresh && (
+                  <button onClick={() => setDestination(wallet.address)}>
+                    Use my wallet address
+                  </button>
+                )}
+              </div>
+              <label>
+                {base ? "Base Sepolia address" : "Stellar address"}
+                <input
+                  value={destination}
+                  readOnly={!base && !!fresh}
+                  placeholder={base ? "0x…" : "G… or C…"}
+                  onChange={(e) => setDestination(e.target.value)}
+                />
+              </label>
+              {signer ? (
+                <p>
+                  Signing with <code>{signer.address}</code>
+                </p>
+              ) : (
+                <p>
+                  Choose a fresh test address or connect a wallet above to sign.
+                </p>
+              )}
+              <p className="privacy">
+                Claim amounts, destinations and signing wallets are public.
+                Timing and reused wallets can link claims.
+              </p>
+            </fieldset>
+          )}
+          <section>
+            <h2>Payment notes</h2>
+            {available > 0n && <p>Each note needs a separate claim.</p>}
+            {!available && next && !expired && (
+              <p>Come back at the next unlock to claim.</p>
+            )}
+            <div ref={status} tabIndex={-1}>
+              <Progress busy={busy} amount={claimAmount} />
+              {error && <p role="alert">{error}</p>}
             </div>
-            <small>Unlocks {date(note.unlockAt)}</small>
-            {spent[i] && burn && <Burn hash={burn} />}
-          </div>
-        );
-      })}
-      <div role="status">{busy}</div>
-      {error && <p role="alert">{error}</p>}
-      <button disabled={!!busy} onClick={reload}>
-        Refresh notes
-      </button>
+            {history.failed && (
+              <>
+                <p role="alert">
+                  Could not load recent USDC claim events.{" "}
+                  {available > 0n && "You can still claim ready notes."}
+                </p>
+                <button onClick={history.retry}>Retry event lookup</button>
+              </>
+            )}
+            {missingHistory && (
+              <p role="status" id="spent-history">
+                {history.checking
+                  ? "Checking recent USDC claims…"
+                  : "Notes marked “Spent” have no burn record here. Receipt on Base is unverified. If you chose Base Sepolia, check the original browser or your saved Stellar burn hash."}
+              </p>
+            )}
+            {ordered.map(({ note, i, burn, receipt, unknown }) => {
+              const left = note.unlockAt - current;
+              const state = spent[i]
+                ? unknown
+                  ? "Spent"
+                  : "Claimed"
+                : note.unlockAt >= run.expires_at
+                  ? "Unlocks at or after expiry"
+                  : expired
+                    ? "Expired"
+                    : left > 0n
+                      ? "Locked"
+                      : "Ready";
+              return (
+                <div className="note" key={note.index}>
+                  <div className="row">
+                    <b>
+                      {display(note.amount)} {run.token}
+                    </b>
+                    <span
+                      className={
+                        state === "Ready" || state === "Claimed"
+                          ? "tag"
+                          : "tag wait"
+                      }
+                    >
+                      <span
+                        aria-live="polite"
+                        aria-describedby={unknown ? "spent-history" : undefined}
+                      >
+                        {state}
+                      </span>
+                      {state === "Locked" &&
+                        " · " + left / 60n + "m " + (left % 60n) + "s"}
+                    </span>
+                    {state === "Ready" && (
+                      <button
+                        className={
+                          destination.trim() && signer ? "primary" : undefined
+                        }
+                        disabled={blocked}
+                        aria-describedby={"amount-" + note.index}
+                        onClick={() => claim(i)}
+                      >
+                        Claim
+                      </button>
+                    )}
+                  </div>
+                  <small id={"amount-" + note.index}>
+                    <span className="sr-only">
+                      {display(note.amount)} {run.token} ·{" "}
+                    </span>
+                    Unlocks {date(note.unlockAt)}
+                  </small>
+                  {spent[i] && burn && <Burn hash={burn} />}
+                  {spent[i] && !burn && receipt && (
+                    <Explorer value={receipt}>Claim transaction</Explorer>
+                  )}
+                </div>
+              );
+            })}
+            <button
+              disabled={!!busy}
+              onClick={() => {
+                setError("");
+                reload();
+              }}
+            >
+              Refresh notes
+            </button>
+          </section>
+        </div>
+      </article>
       {addresses.length > 0 && (
-        <section className="note">
+        <section className="panel access">
           <h2>Fresh test addresses</h2>
           <p>
             Saved in this browser. Keep each secret private to control its
             balance.
           </p>
           {addresses.map((address) => (
-            <div key={address}>
+            <div className="row" key={address}>
               <code>
                 <Explorer value={address} />
               </code>

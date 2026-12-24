@@ -1,8 +1,10 @@
 "use client";
 import { use, useState, useEffect } from "react";
-import { Globe2, LockKeyhole } from "lucide-react";
+import { RefreshCw } from "lucide-react";
+import { OffLedger, Privacy, Totals } from "@/components/receipt";
+import { Mark } from "@/components/mark";
 import { date, message, useClock, useWallet } from "@/components/shell";
-import { display, earnBuffer, runId } from "@/lib/payroll";
+import { display, runId } from "@/lib/payroll";
 import {
   runHistory,
   getRun,
@@ -36,6 +38,7 @@ function RunDetails({ runNumber }: { runNumber: string }) {
   function reload() {
     setError("");
     setBusy("Reading testnet…");
+    setHistory({ claims: [] });
     setRevision(revision + 1);
   }
   useEffect(() => {
@@ -46,6 +49,7 @@ function RunDetails({ runNumber }: { runNumber: string }) {
       const result = await getRun(id.data);
       if (!active) return;
       setRun(result);
+      setBusy("Reading recent events…");
       const update = (history: RunHistory) => {
         if (active) setHistory(history);
       };
@@ -64,6 +68,7 @@ function RunDetails({ runNumber }: { runNumber: string }) {
   }, [runNumber, revision]);
 
   async function reclaim() {
+    if (!run) return;
     if (!wallet)
       return setError("Choose a wallet above to submit the transaction.");
     setError("");
@@ -73,7 +78,10 @@ function RunDetails({ runNumber }: { runNumber: string }) {
         wallet,
         "reclaim",
         [u64(BigInt(runNumber))],
-        "Return the remaining funds to the employer.",
+        "Return the remaining funds from run #" +
+          runNumber +
+          " to the employer on Stellar Testnet.\n" +
+          run.employer,
       );
       refresh();
       reload();
@@ -85,87 +93,113 @@ function RunDetails({ runNumber }: { runNumber: string }) {
   const expired = run && BigInt(time) >= run.expires_at;
   return (
     <>
-      <div className="actions run-title">
-        <RunNumber page id={runNumber} />
+      <div className="page-title row">
+        <div className="actions">
+          <RunNumber page id={runNumber} />
+        </div>
+        <button disabled={!!busy} onClick={reload}>
+          <RefreshCw /> Refresh run
+        </button>
       </div>
-      <div role="status">{busy}</div>
-      {error && <p role="alert">{error}</p>}
+      {busy && <p role="status">{busy}</p>}
+      {error && (
+        <p role="alert">{error} Check the run number and refresh the run.</p>
+      )}
+      {!run && <Explorer value={contract}>Payroll contract</Explorer>}
       {run && (
-        <div className="grid">
-          <section className="panel">
-            <h2>
-              <Globe2 /> Public on Stellar
-            </h2>
-            <p className="amount">
-              {display(run.total)} {run.token}
-            </p>
-            <dl>
-              <dt>State</dt>
-              <dd>
-                {run.reclaimed
-                  ? "Reclaimed"
-                  : expired
-                    ? "Expired"
-                    : run.claimed === run.total
-                      ? "Fully claimed"
-                      : "Active"}
-              </dd>
-              <dt>Funded</dt>
-              <dd>
-                {display(run.total + (run.earn ? earnBuffer : 0n))} {run.token}
-              </dd>
-              <dt>Claimed</dt>
-              <dd>
-                {display(run.claimed)} {run.token}
-              </dd>
-              <dt>Expiry</dt>
-              <dd>{date(run.expires_at)}</dd>
-              <dt>Blend yield</dt>
-              <dd>{run.earn ? "Enabled" : "Off"}</dd>
-            </dl>
-            <p>Employer</p>
-            <code>
-              <Explorer value={run.employer} />
-            </code>
-            <div className="actions">
-              <Explorer value={contract}>Payroll contract</Explorer>
-              {fundingHash && (
-                <Explorer value={fundingHash}>Funding transaction</Explorer>
+        <>
+          <article className="panel split-receipt reveal">
+            <section>
+              <Totals run={run} expired={!!expired} />
+              <div className="amount-line">
+                <span>Expiry</span>
+                <b>{date(run.expires_at)}</b>
+              </div>
+              <div className="amount-line">
+                <span>
+                  <Mark name="Blend" /> Blend yield
+                </span>
+                <b>{run.earn ? "Enabled" : "Off"}</b>
+              </div>
+              {run.earn && (
+                <small>
+                  Funding includes a 0.0001 XLM rounding buffer outside the
+                  payroll total.
+                </small>
               )}
-            </div>
-            {expired &&
-              !run.reclaimed &&
-              (run.earn ? run.shares > 0n : run.total > run.claimed) && (
-                <button disabled={!!busy} onClick={reclaim}>
-                  Reclaim for employer
-                </button>
+              {expired &&
+                !run.reclaimed &&
+                (run.earn ? run.shares > 0n : run.total > run.claimed) && (
+                  <>
+                    <p>
+                      Claims have closed. Anyone can return the balance,
+                      including any buffer and yield, to the employer.
+                    </p>
+                    <button disabled={!!busy} onClick={reclaim}>
+                      Reclaim for employer
+                    </button>
+                  </>
+                )}
+              {run.reclaimed && (
+                <p>
+                  The remaining funds went back to the employer. Claims have
+                  closed.
+                </p>
               )}
-            <hr />
+            </section>
+            <section>
+              <OffLedger />
+              <Privacy />
+              <hr />
+              <small>Employer on Stellar</small>
+              <code>
+                <Explorer value={run.employer} />
+              </code>
+              <div className="actions">
+                <Explorer value={contract}>Payroll contract</Explorer>
+                {fundingHash && (
+                  <Explorer value={fundingHash}>Funding transaction</Explorer>
+                )}
+              </div>
+            </section>
+          </article>
+          <section className="panel timeline">
             <h2>Claims</h2>
             <p>
-              Claim amounts, destination addresses and signing wallets are
-              public.
+              Testnet keeps about seven days of events. Open a transaction to
+              check the signer and unlock time.
             </p>
-            {run.claimed === 0n && <p>No claims yet.</p>}
-            {events.map((event) => (
-              <div className="note" key={String(event.nullifier)}>
-                <b>
-                  {display(event.amount)} {run.token}
-                </b>
-                <code>
-                  {event.domain === undefined ? (
-                    <Explorer value={event.destination} />
-                  ) : event.domain === 6 ? (
-                    <Explorer base value={event.destination}>
-                      Base Sepolia · {event.destination}
-                    </Explorer>
-                  ) : (
-                    "Domain " + event.domain + " · " + event.destination
-                  )}
-                </code>
-                <Explorer value={event.hash}>Claim transaction</Explorer>
-              </div>
-            ))}
+            {run.claimed === 0n && events.length === 0 && <p>No claims yet.</p>}
+            <ol>
+              {events.map((event) => (
+                <li key={String(event.nullifier)}>
+                  <div className="row">
+                    <b>
+                      {display(event.amount)} {run.token}
+                    </b>
+                    <small>Ledger {event.ledger}</small>
+                  </div>
+                  <code>
+                    {event.domain === undefined ? (
+                      <>
+                        <Mark name="XLM" />{" "}
+                        <Explorer value={event.destination} />
+                      </>
+                    ) : event.domain === 6 ? (
+                      <>
+                        <Mark name="Base" />{" "}
+                        <Explorer base value={event.destination}>
+                          Base Sepolia · {event.destination}
+                        </Explorer>
+                      </>
+                    ) : (
+                      "Domain " + event.domain + " · " + event.destination
+                    )}
+                  </code>
+                  <Explorer value={event.hash}>Claim transaction</Explorer>
+                </li>
+              ))}
+            </ol>
             {!busy &&
               events.reduce((total, e) => total + e.amount, 0n) !==
                 run.claimed && (
@@ -175,30 +209,11 @@ function RunDetails({ runNumber }: { runNumber: string }) {
                   <Explorer value={contract}>
                     View the contract on Stellar Expert
                   </Explorer>
-                  .
                 </p>
               )}
           </section>
-          <aside className="panel">
-            <h2>
-              <LockKeyhole /> Kept private
-            </h2>
-            <ul>
-              <li>Names</li>
-              <li>Number of people</li>
-              <li>Which employee a claim belongs to</li>
-              <li>Individual salaries</li>
-            </ul>
-            <p>
-              The contract omits these details. A distinctive amount or a known
-              address can still identify someone.
-            </p>
-          </aside>
-        </div>
+        </>
       )}
-      <button disabled={!!busy} onClick={reload}>
-        Refresh run
-      </button>
     </>
   );
 }

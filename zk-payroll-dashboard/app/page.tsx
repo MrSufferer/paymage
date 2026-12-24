@@ -1,6 +1,62 @@
+"use client";
 import Link from "next/link";
+import { useEffect, useState } from "react";
+import { ArrowUpRight, Users, Wallet } from "lucide-react";
+import { Walkthrough } from "@/components/walkthrough";
+import { OffLedger, Privacy, Totals } from "@/components/receipt";
+import { Mark } from "@/components/mark";
+import { date, useClock } from "@/components/shell";
 import { liveRun } from "@/lib/config";
-import { ArrowRight, LockKeyhole, Globe2, Orbit } from "lucide-react";
+import { getRun, type Run } from "@/lib/chain";
+
+function Preview() {
+  const time = useClock();
+  const [result, setResult] = useState<{ run: Run; checked: bigint } | null>();
+  useEffect(() => {
+    let active = true;
+    getRun(BigInt(liveRun))
+      .then((run) => {
+        if (active)
+          setResult({ run, checked: BigInt(Math.floor(Date.now() / 1000)) });
+      })
+      .catch(() => {
+        if (active) setResult(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  return (
+    <section
+      className="panel receipt reveal"
+      aria-label="Testnet payroll receipt"
+    >
+      {result ? (
+        <>
+          <Totals
+            run={result.run}
+            expired={BigInt(time) >= result.run.expires_at}
+          />
+          <small>Checked {date(result.checked)}</small>
+        </>
+      ) : (
+        <div className="preview-status" role="status">
+          <h2>Public on Stellar</h2>
+          <p>
+            {result === null
+              ? "Run totals unavailable. Open the run to retry."
+              : "Reading payroll and claims from Stellar Testnet…"}
+          </p>
+        </div>
+      )}
+      <div className="seam" />
+      <OffLedger />
+      <Link className="live" href={"/run/" + liveRun}>
+        View a live run <ArrowUpRight />
+      </Link>
+    </section>
+  );
+}
 
 export default function Home() {
   return (
@@ -8,67 +64,27 @@ export default function Home() {
       <div className="hero">
         <div>
           <h1>
-            Private payroll <br />
-            on <em>Stellar.</em>
+            Team payroll
+            <br /> on Stellar
           </h1>
-          <p>
-            Pay your team in XLM or USDC while keeping names and individual
-            salaries off the public ledger.
+          <p className="intro">
+            Fund one total in <Mark name="XLM" /> XLM or <Mark name="USDC" />{" "}
+            USDC. Each employee gets a private payslip and chooses where to
+            claim.
           </p>
           <div className="actions">
             <Link className="button primary" href="/pay">
-              Pay a team <ArrowRight />
+              <Users /> Pay a team
             </Link>
             <Link className="button" href="/me">
-              Get paid <ArrowRight />
+              <Wallet /> Get paid
             </Link>
           </div>
-          <Link className="live" href={"/run/" + liveRun}>
-            <Globe2 /> View a live run
-          </Link>
+          <Privacy />
         </div>
-        <div aria-hidden="true" className="illustration">
-          <div className="sheet back" />
-          <div className="sheet middle" />
-          <div className="sheet front">
-            <Orbit size={40} />
-            <div className="lines">
-              <i />
-              <i />
-              <i />
-            </div>
-            <div className="tear" />
-            <b>••••••</b>
-          </div>
-          <div className="seal">
-            <LockKeyhole size={42} />
-          </div>
-        </div>
+        <Preview />
       </div>
-      <section className="guide" aria-label="How payroll works">
-        <div>
-          <h2>How it works</h2>
-          <ol>
-            <li>Each employee sends their pay code to the employer.</li>
-            <li>
-              The employer funds one total with a proof from their browser.
-            </li>
-            <li>Each employee opens a private payslip and claims their pay.</li>
-          </ol>
-        </div>
-        <div>
-          <h2>Payment options</h2>
-          <ul>
-            <li>Unlock pay in scheduled tranches.</li>
-            <li>Claim USDC on Base Sepolia through Circle CCTP.</li>
-            <li>Earn optional Blend yield while XLM is locked.</li>
-          </ul>
-        </div>
-        <p>
-          Claim amounts and destination addresses are public. Names, headcount
-          and which employee claimed stay off chain.
-        </p>
-      </section>
+      <Walkthrough />
     </>
   );
 }

@@ -144,6 +144,7 @@ export async function submit(
   summary: string,
   beforeSign?: (hash: string, maxTime?: string) => void,
   onRejected?: () => void,
+  onSigned?: () => void,
 ) {
   const { source } = await account(wallet.address);
   const tx = builder(source).addOperation(operation(method, args)).build();
@@ -164,10 +165,12 @@ export async function submit(
     onRejected?.();
     throw error;
   });
+  onSigned?.();
   return submitAndConfirmSorobanTransaction(server, signed);
 }
 
 export type Claim = {
+  ledger: number;
   amount: bigint;
   destination: string;
   domain?: number;
@@ -212,6 +215,7 @@ function decodeClaim(event: rpc.Api.EventResponse): Claim {
           .join("")
           .slice(value.domain === 6 ? 24 : 0);
   return {
+    ledger: event.ledger,
     amount,
     destination,
     domain: kind === "Cctp" ? value.domain : undefined,

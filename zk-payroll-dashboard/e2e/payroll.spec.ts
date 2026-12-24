@@ -4,6 +4,7 @@ import {
   Networks,
   scValToNative,
   Transaction,
+  xdr,
 } from "@stellar/stellar-sdk";
 import { contract, liveRun } from "../lib/config";
 import { Ledger } from "./network";
@@ -11,23 +12,69 @@ import { mkdir } from "node:fs/promises";
 
 const shots = process.env.SHOTS_DIR;
 async function capture(page: Page, name: string) {
-  for (const width of [390, 1440]) {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 1080 });
+  for (const width of [360, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: width <= 390 ? 844 : 1080 });
     await page.evaluate(async () => {
       window.scrollTo(0, 0);
       await document.fonts.ready;
       await new Promise((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(resolve)),
       );
+      // A fractional reveal translation can make a 44px link measure 43.99998px.
+      const animations = document
+        .getAnimations()
+        .filter(
+          (animation) =>
+            animation.playState === "running" &&
+            Number.isFinite(animation.effect?.getComputedTiming().endTime),
+        );
+      await Promise.allSettled(
+        animations.map((animation) => animation.finished),
+      );
     });
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
-    if (shots) {
+    const undersized = await page
+      .locator(
+        "a:visible, button:visible, summary:visible, select:visible, input:visible:not([type=checkbox]), .check:visible",
+      )
+      .evaluateAll((nodes) =>
+        nodes
+          .filter((node) => {
+            const rect = node.getBoundingClientRect();
+            return rect.width < 44 || rect.height < 44;
+          })
+          .map((node) => node.tagName + "." + node.className),
+      );
+    expect(undersized, name + " at " + width).toEqual([]);
+    if (shots && (width === 390 || width === 1440)) {
       await mkdir(shots, { recursive: true });
+      // A full-page stitched capture otherwise paints the sticky bar over the form.
+      const fitForm =
+        width === 390 && (await page.locator(".dock").isVisible());
+      if (fitForm) {
+        const height = await page.evaluate(
+          () => document.documentElement.scrollHeight,
+        );
+        await page.setViewportSize({ width, height });
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+        );
+      }
       await page.screenshot({
         path: shots + "/" + name + "-" + width + ".png",
-        fullPage: true,
+        fullPage: !fitForm,
+        animations: "disabled",
+        // Keep browser-local test identities out of the screenshot evidence.
+        style: `
+          code, code a, .wallet button[aria-expanded] span, .balance p, .review-person code,
+          .person label:nth-child(2) input, .payslip label input, dialog textarea, #approval-details {
+            color: transparent !important; text-shadow: 0 0 8px #536762;
+          }`,
       });
     }
   }
@@ -45,12 +92,25 @@ async function start(page: Page, ledger: Ledger) {
   await page.getByLabel("Salary").fill("10");
 }
 
-async function sign(page: Page, label: string) {
+async function schedule(page: Page) {
+  await page.getByRole("button", { name: "Continue to schedule" }).click();
+  await expect(page.getByLabel("Unlock tranches")).toBeVisible();
+}
+async function review(page: Page) {
+  await page.getByRole("button", { name: "Review payroll" }).click();
+  await expect(
+    page.getByRole("button", { name: "Prove and fund" }),
+  ).toBeVisible();
+}
+
+async function sign(page: Page, label: string, expected: string[] = []) {
   await page.getByRole("button", { name: label, exact: true }).first().click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Sign transaction" })
-    .click();
+  const dialog = page.getByRole("dialog");
+  if (expected.length) {
+    const summary = await dialog.locator("#approval-details").innerText();
+    for (const part of expected) expect(summary.includes(part)).toBe(true);
+  }
+  await dialog.getByRole("button", { name: "Sign transaction" }).click();
 }
 
 async function openRun(
@@ -68,10 +128,9 @@ async function openRun(
     "href",
     "https://stellar.expert/explorer/testnet/contract/" + contract,
   );
-  await expect(page.getByText("Claim transaction").first()).toHaveAttribute(
-    "href",
-    /stellar\.expert.*\/tx\/[a-f0-9]{64}$/,
-  );
+  await expect(
+    page.getByRole("link", { name: "Claim transaction", exact: true }).first(),
+  ).toHaveAttribute("href", /stellar\.expert.*\/tx\/[a-f0-9]{64}$/);
   if (releaseFunding) {
     await expect(page.getByText("Funding transaction")).toHaveCount(0);
     releaseFunding();
@@ -139,6 +198,8 @@ test("production headers allow the local prover and Freighter signing", async ({
   await page.getByText("Add myself").click();
   await page.getByLabel("Name", { exact: true }).fill("Sam");
   await page.getByLabel("Salary").fill("1");
+  await schedule(page);
+  await review(page);
   await page.getByText("Prove and fund").click();
   await expect(page.getByText("Open my payslip")).toBeVisible();
   expect(ledger.employer).toBe(pair.publicKey());
@@ -151,20 +212,62 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
 }) => {
   const ledger = new Ledger();
   await start(page, ledger);
+  await capture(page, "people");
+  await schedule(page);
   await page.getByLabel("Unlock tranches").fill("2");
   await page.getByLabel(/Earn yield/).check();
   await expect(page.getByText("2 of 32 notes")).toBeVisible();
   await expect(page.getByText(/Wallet pays 10.0001 XLM/)).toBeVisible();
+  await expect(page.locator(".schedule .amount-line")).toHaveCount(2);
   await capture(page, "pay");
+  await review(page);
+  await expect(page.locator(".schedule")).toContainText(
+    "after the balance check",
+  );
+  await expect(page.locator(".schedule")).toContainText("Signing delays");
+  await capture(page, "review");
+  await expect(
+    page.getByText("Wallet pays 10.0001 XLM plus fees"),
+  ).toBeVisible();
   ledger.xlm = "10.0000999";
   await page.getByText("Prove and fund").click();
   await expect(page.locator("main [role=alert]")).toContainText(
     "Insufficient balance",
   );
   ledger.xlm = "10000.0000000";
-  await sign(page, "Prove and fund");
+  let confirm!: () => void;
+  ledger.confirmation = new Promise((resolve) => {
+    confirm = resolve;
+  });
+  await sign(page, "Prove and fund", [
+    "10.0001 XLM",
+    "Signing delays",
+    "Claims require confirmed funding",
+  ]);
+  await expect(page.getByText("Fixed unlock times")).toBeVisible();
+  const fixedTimes = await page
+    .locator(".schedule .amount-line span")
+    .allTextContents();
+  expect(fixedTimes).toHaveLength(2);
+  await expect(
+    page.getByText("Submitting and waiting for Stellar"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Prove and fund" }),
+  ).toBeDisabled();
+  await capture(page, "ledger");
+  confirm();
   const link = page.getByRole("link", { name: "Open payslip" });
   await expect(link).toBeVisible();
+  await page.getByText("Recorded unlocks").click();
+  await expect(page.locator(".delivery .amount-line b")).toHaveText([
+    "5 XLM",
+    "5 XLM",
+  ]);
+  await expect(page.locator(".delivery .amount-line span")).toHaveText(
+    fixedTimes,
+  );
+  await capture(page, "funded");
   expect(scValToNative(ledger.run.earn)).toBe(true);
   const url = new URL((await link.getAttribute("href"))!);
   expect(url.search).toBe("");
@@ -176,6 +279,7 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
   await expect(wrong.locator("main [role=alert]")).toContainText(
     "someone else",
   );
+  await capture(wrong, "restore");
   const source = await page.context().newPage();
   await source.goto("/me");
   const download = source.waitForEvent("download");
@@ -191,7 +295,7 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
     .getByRole("dialog")
     .getByText("Replace pay code", { exact: true })
     .click();
-  await expect(wrong.getByText("Ready")).toBeVisible();
+  await expect(wrong.getByText("Ready", { exact: true })).toBeVisible();
   await backup.delete();
   await source.close();
   await other.close();
@@ -200,15 +304,26 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
     page.getByRole("button", { name: "Use a test wallet" }),
   ).toBeVisible();
   await expect(page.getByText(/Locked ·/)).toBeVisible();
-  await expect(page.getByText("Ready")).toBeVisible();
+  await expect(page.getByText("Ready", { exact: true })).toBeVisible();
+  await expect(page.locator(".slip-summary")).toContainText("5 XLM");
+  await expect(page.locator(".slip-summary")).toContainText("Next unlock");
   await capture(page, "me");
+  await expect(page.getByText("Available now")).toBeVisible();
   await page.getByText("Use a fresh test address").click();
   await expect(page.getByText("Copy secret")).toBeVisible();
   const fresh = await page.getByLabel("Stellar address").inputValue();
   expect(fresh).not.toBe(ledger.employer);
   expect(ledger.funded.has(fresh)).toBe(true);
-  await sign(page, "Claim");
+  await capture(page, "fresh");
+  await sign(page, "Claim", [
+    "Claim 5 XLM from run #" + ledger.id + " to Stellar Testnet\n" + fresh,
+    "Signing address\n" + fresh,
+  ]);
   await expect(page.getByText("Claimed", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Claim transaction", exact: true }),
+  ).toHaveAttribute("href", /stellar\.expert.*\/tx\/[a-f0-9]{64}$/);
+  await capture(page, "claimed");
   await page.reload();
   await expect(page.getByText("Claimed", { exact: true })).toBeVisible();
   ledger.throttle = true;
@@ -243,6 +358,7 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
     "href",
     "https://stellar.expert/explorer/testnet/contract/" + contract,
   );
+  await capture(page, "partial");
   ledger.events = retained;
   ledger.expired = true;
   const late = await page.context().newPage();
@@ -252,8 +368,19 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
   await page.getByText("Refresh run").click();
   await page.getByRole("button", { name: "Use a test wallet" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
-  await sign(page, "Reclaim for employer");
+  await capture(page, "expired");
+  await sign(page, "Reclaim for employer", [
+    "from run #" +
+      ledger.id +
+      " to the employer on Stellar Testnet.\n" +
+      ledger.employer,
+    "Signing address\n" + ledger.employer,
+  ]);
   await expect(page.getByText("Reclaimed", { exact: true })).toBeVisible();
+  await capture(page, "reclaimed");
+  ledger.id = BigInt(liveRun);
+  ledger.expired = false;
+  ledger.run.reclaimed = xdr.ScVal.scvBool(false);
   await page.goto("/");
   const icon = await page.request.get("/favicon.ico", { maxRedirects: 0 });
   expect(icon.status()).toBe(200);
@@ -262,6 +389,9 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
     "href",
     "/run/" + liveRun,
   );
+  await expect(page.getByText("5 XLM", { exact: true })).toBeVisible();
+  await expect(page.locator(".receipt")).toContainText("10.0001 XLM");
+  await expect(page.locator(".receipt")).toContainText("Active");
   await capture(page, "home");
 });
 
@@ -270,10 +400,19 @@ test("rejected signature, retry and unknown funding result recovered on reload",
 }) => {
   const ledger = new Ledger();
   await start(page, ledger);
+  await schedule(page);
+  await review(page);
   await page.getByText("Prove and fund").click();
+  await expect(page.getByText("Creating proof in this browser")).toBeVisible();
+  await expect(page.getByText("Fixed unlock times")).toBeVisible();
+  const firstUnlock = await page
+    .locator(".schedule .amount-line span")
+    .innerText();
+  await capture(page, "proving");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("Fund run #" + ledger.id);
+  await expect(dialog).toContainText("First unlock fixed at " + firstUnlock);
   expect(
     await page.evaluate(
       (id) => {
@@ -287,10 +426,12 @@ test("rejected signature, retry and unknown funding result recovered on reload",
       contract + ":" + ledger.id,
     ),
   ).toBe(String(ledger.id));
+  await capture(page, "sign");
   await dialog.getByText("Reject").click();
   await expect(page.locator("main [role=alert]")).toContainText(
     "Signature rejected",
   );
+  await expect(page.getByText("Unlock preview")).toBeVisible();
   expect(ledger.transactions.size).toBe(0);
   ledger.lost = true;
   ledger.missingReads = 1;
@@ -303,7 +444,7 @@ test("rejected signature, retry and unknown funding result recovered on reload",
   await page.getByText("Open payslip").click();
   await page.getByRole("button", { name: "Use a test wallet" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
-  await expect(page.getByText("Ready")).toBeVisible();
+  await expect(page.getByText("Ready", { exact: true })).toBeVisible();
 });
 
 test("failed funding clears the journal and keeps the form ready for retry", async ({
@@ -312,6 +453,8 @@ test("failed funding clears the journal and keeps the form ready for retry", asy
   const ledger = new Ledger();
   ledger.failFunding = true;
   await start(page, ledger);
+  await schedule(page);
+  await review(page);
   await sign(page, "Prove and fund");
   await expect(page.locator("main [role=alert]")).toContainText(
     "Funding transaction failed",
@@ -323,7 +466,11 @@ test("failed funding clears the journal and keeps the form ready for retry", asy
       "paymage:fund:" + contract + ":" + ledger.id,
     ),
   ).toBe(true);
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Back" }).click();
   await expect(page.getByLabel("Salary")).toHaveValue("10");
+  await schedule(page);
+  await review(page);
   ledger.failFunding = false;
   await sign(page, "Prove and fund");
   await expect(page.getByText("Open payslip")).toBeVisible();
@@ -336,13 +483,19 @@ test("expired funding needs a confirmed missing run and restores the saved form"
   const ledger = new Ledger();
   ledger.dropFunding = true;
   await start(page, ledger);
+  await schedule(page);
   await page.getByLabel(/Earn yield/).check();
   await page.getByLabel("Unlock tranches").fill("2");
+  await review(page);
   await sign(page, "Prove and fund");
   const remove = page.getByText("Remove expired entry and restore form");
   const alert = page.locator("main [role=alert]");
   await expect(alert).toContainText("unknown");
   await expect(remove).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Prove and fund" }),
+  ).toBeDisabled();
+  await capture(page, "pending");
   expect(ledger.maxTime).toBeGreaterThan(ledger.latestLedgerCloseTime);
   ledger.latestLedgerCloseTime = ledger.maxTime + 1;
   ledger.readUnavailable = true;
@@ -362,6 +515,7 @@ test("expired funding needs a confirmed missing run and restores the saved form"
   await expect(page.getByLabel("Salary")).toHaveValue("10");
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Alex");
   await expect(page.getByLabel("Pay code")).toHaveValue(/^pm1/);
+  await schedule(page);
   await expect(page.getByLabel("Unlock tranches")).toHaveValue("2");
   await expect(page.getByLabel(/Earn yield/)).toBeChecked();
   await expect(page.getByText("Check run")).toHaveCount(0);
@@ -383,25 +537,32 @@ test("Add myself creates a pay code and RunExists opens the matching run without
   await expect(page.getByLabel("Salary")).toHaveValue("");
   await page.getByLabel("Name", { exact: true }).fill("Sam");
   await page.getByLabel("Salary").fill("1");
+  await schedule(page);
+  await review(page);
   await page.getByText("Prove and fund").click();
   await page.getByText("Open my payslip").click();
-  await expect(page.getByText("Ready")).toBeVisible();
+  await expect(page.getByText("Ready", { exact: true })).toBeVisible();
   expect(ledger.transactions.size).toBe(0);
 });
 
 test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback and EVM receipt", async ({
   page,
+  browser,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const ledger = new Ledger();
   await start(page, ledger);
   await page.locator(".wallet button").click();
+  await capture(page, "wallet");
+  await page.setViewportSize({ width: 390, height: 844 });
   await sign(page, "Swap XLM for USDC");
   await expect.poll(() => ledger.swaps).toBe(1);
   await page.locator(".wallet button").click();
   await page.getByLabel("Salary").fill("11");
   await page.getByLabel("Token").selectOption("USDC");
+  await schedule(page);
   await expect(page.getByLabel(/Earn yield/)).toHaveCount(0);
+  await review(page);
   await sign(page, "Prove and fund");
   await page.getByText("Open payslip").click();
   await page.getByRole("button", { name: "Use a test wallet" }).click();
@@ -411,15 +572,45 @@ test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback
   const fresh = await page.getByLabel("Stellar address").inputValue();
   expect(ledger.trustlines.has(fresh)).toBe(true);
   expect(fresh).not.toBe(ledger.employer);
+  ledger.historyUnavailable = true;
   await sign(page, "Claim");
   await expect(page.getByText("Claimed", { exact: true })).toBeVisible();
   expect(ledger.signers).toEqual([fresh]);
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "Could not load recent USDC claim events",
+  );
+  await expect(
+    page.getByRole("button", { name: "Claim", exact: true }),
+  ).toBeEnabled();
+  await capture(page, "events-error");
+  await page.setViewportSize({ width: 390, height: 844 });
+  ledger.historyUnavailable = false;
+  const previousReads = ledger.reads;
+  await page.getByRole("button", { name: "Retry event lookup" }).click();
+  await expect.poll(() => ledger.windows.length).toBeGreaterThan(0);
+  await expect(page.locator("main [role=alert]")).toHaveCount(0);
+  expect(ledger.signers).toEqual([fresh]);
+  expect(ledger.reads).toBe(previousReads);
   await page.getByLabel("Destination network").selectOption("Base");
   await page.getByLabel("Base Sepolia address").fill("0x" + "ab".repeat(20));
-  await sign(page, "Claim");
+  await capture(page, "base");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sign(page, "Claim", [
+    "USDC from run #" +
+      ledger.id +
+      " to Base Sepolia via CCTP\n0x" +
+      "ab".repeat(20),
+    "Signing address\n" + ledger.employer,
+  ]);
   await expect(
     page.getByText(/Circle confirmed your transfer.*test ETH/),
   ).toBeVisible();
+  await expect(page.getByText("All notes claimed on Stellar")).toBeVisible();
+  await expect(
+    page.getByText(/Save this Stellar burn hash separately/),
+  ).toBeVisible();
+  await capture(page, "circle");
+  await page.setViewportSize({ width: 390, height: 844 });
   const check = page.getByRole("button", { name: "Check again for a wallet" });
   await check.click();
   await expect(page.getByText(/No wallet found/)).toBeVisible();
@@ -458,18 +649,207 @@ test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback
   await check.click();
   await expect(page.getByText("Receive on Base Sepolia")).toBeVisible();
   await page.addInitScript(addWallet);
+  // Local burn evidence must remain usable even when event history is offline.
+  ledger.historyUnavailable = true;
   await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Retry event lookup" }),
+  ).toBeVisible();
   await page.getByText("Receive on Base Sepolia").click();
   await expect(page.getByText("0xfeed")).toHaveAttribute(
     "href",
     "https://sepolia.basescan.org/tx/0xfeed",
   );
+  ledger.historyUnavailable = false;
+  await page.getByRole("button", { name: "Retry event lookup" }).click();
+  await capture(page, "submitted");
+
+  // A new device has only the backup and the employer's link.
+  await page.getByText("Pay code and browser backup").click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Back up", exact: true }).click();
+  const backup = await download;
+  const device = await browser.newContext({ serviceWorkers: "block" });
+  await ledger.intercept(device);
+  const restored = await device.newPage();
+  const retained = ledger.events;
+  ledger.events = [];
+  await restored.goto(page.url());
+  await expect(restored.locator("main [role=alert]")).toContainText(
+    "someone else",
+  );
+  await restored.getByLabel("Backup file").setInputFiles(await backup.path());
+  await restored.getByRole("button", { name: "Replace pay code" }).click();
+  const spent = restored.getByText("Spent", { exact: true });
+  await expect(spent).toHaveCount(2);
+  await expect(
+    restored.getByText(/Receipt on Base is unverified/),
+  ).toBeVisible();
+  for (const note of await spent.all()) {
+    await expect(note).toHaveAccessibleDescription(
+      /Receipt on Base is unverified.*saved Stellar burn hash/,
+    );
+  }
+  await expect(
+    restored.getByText(/does not confirm receipt on Base Sepolia/),
+  ).toBeVisible();
+  await expect(restored.locator(".burn")).toHaveCount(0);
+  await expect(
+    restored.getByRole("button", { name: "Claim", exact: true }),
+  ).toHaveCount(0);
+  await capture(restored, "burn-missing");
+  ledger.events = retained;
+  ledger.historyUnavailable = true;
+  await restored.getByRole("button", { name: "Refresh notes" }).click();
+  await expect(
+    restored.getByRole("button", { name: "Retry event lookup" }),
+  ).toBeVisible();
+  ledger.historyUnavailable = false;
+  await restored.getByRole("button", { name: "Retry event lookup" }).click();
+  await expect(restored.getByText("USDC burn on Stellar")).toBeVisible();
+  await expect(
+    restored.getByRole("link", { name: "Claim transaction" }),
+  ).toHaveCount(1);
+  await expect(restored.getByText(/Receipt on Base is unverified/)).toHaveCount(
+    0,
+  );
+  expect(ledger.signers).toEqual([fresh, ledger.employer]);
+  await backup.delete();
+  await device.close();
+  await page.setViewportSize({ width: 390, height: 844 });
   await openRun(page, ledger);
-  await expect(page.getByText("Claim transaction")).toHaveCount(2);
+  await expect(
+    page.getByRole("link", { name: "Claim transaction", exact: true }),
+  ).toHaveCount(2);
   await expect(
     page.getByText("Base Sepolia · 0x" + "ab".repeat(20)),
   ).toHaveAttribute(
     "href",
     "https://sepolia.basescan.org/address/0x" + "ab".repeat(20),
   );
+});
+
+test("first-use guide supports keyboard, skipping, returning and both roles", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  ledger.id = BigInt(liveRun);
+  await ledger.intercept(page.context());
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const tour = page.getByRole("region", { name: "Payroll walkthrough" });
+  await expect(tour).toContainText("Employer");
+  await expect(page.getByText(/Run totals unavailable/)).toBeVisible();
+  await expect(page.locator(".receipt")).toHaveCSS("animation-name", "none");
+  await expect(page.getByText("View a live run")).toHaveAttribute(
+    "href",
+    "/run/" + liveRun,
+  );
+  await capture(page, "first-use");
+  await tour.getByText("Skip").press("Enter");
+  const reopen = page.getByRole("button", { name: "Start walkthrough" });
+  await expect(reopen).toBeFocused();
+  await page.reload();
+  await expect(reopen).toBeVisible();
+  await expect(page.getByText(/Run totals unavailable/)).toBeVisible();
+  await capture(page, "home-unavailable");
+  await reopen.press("Enter");
+  await expect(tour.getByRole("heading")).toBeFocused();
+  await tour.getByText("Next").press("Enter");
+  await expect(tour).toContainText("Fund one total");
+  await tour.getByText("Next").press("Enter");
+  await expect(tour).toContainText("Employee");
+  await tour.getByText("Next").press("Enter");
+  await expect(tour).toContainText("Claim a note");
+  await tour.getByText("Previous").press("Enter");
+  await expect(tour).toContainText("Set up access");
+  await tour.getByText("Next").press("Enter");
+  await tour.getByText("Finish").press("Enter");
+  await page.getByRole("link", { name: "Guide" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Payroll guide" }),
+  ).toBeVisible();
+  const instructions = page.locator(".instructions section").last();
+  await expect(instructions).toContainText(
+    /Base Sepolia via CCTP.*Claim.*attestation.*Receive on Base Sepolia/s,
+  );
+  await expect(page.locator(".help")).toContainText("plaintext");
+  await expect(page.locator(".help")).toContainText("fractional pool shares");
+  await capture(page, "guide");
+  await reopen.click();
+  await expect(tour).toContainText("Employer");
+  await page.locator("main").getByRole("link", { name: "Get paid" }).click();
+  await expect(page.getByText("Copy pay code", { exact: true })).toBeVisible();
+  await capture(page, "empty");
+  await page.goto("/run/" + liveRun);
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "Run not found",
+  );
+  await capture(page, "missing");
+  ledger.readUnavailable = true;
+  await page.getByText("Refresh run").click();
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "Could not read",
+  );
+});
+
+test("mobile stepper previews CSV errors, individual split notes and strict expiry", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await ledger.intercept(page.context());
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/me");
+  const code = await page.locator(".paycode").innerText();
+  await page.getByRole("link", { name: "Pay a team" }).click();
+  const next = page.getByRole("button", { name: "Continue to schedule" });
+  expect(
+    await next.evaluate((button) => button.getBoundingClientRect().bottom),
+  ).toBeLessThanOrEqual(800);
+  await page.getByRole("button", { name: "Paste team" }).click();
+  const dialog = page.getByRole("dialog");
+  const csv = dialog.getByRole("textbox");
+  const valid =
+    'Name,Pay code,Salary\n"Lee, Sam",' + code + ",12\nJo," + code + ",10";
+  await csv.fill(valid + "\nMax,broken,1");
+  await dialog.getByText("Preview rows").click();
+  await expect(dialog.getByRole("alert")).toContainText("Row 4");
+  await expect(dialog.getByText(/Row 2/)).toContainText("Lee, Sam");
+  await expect(dialog.getByText("Add to payroll")).toHaveCount(0);
+  await capture(page, "import");
+  await page.setViewportSize({ width: 360, height: 800 });
+  await csv.fill(valid);
+  await dialog.getByText("Preview rows").click();
+  await dialog.getByText("Add to payroll").click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveCount(2);
+  await expect(page.getByLabel("Salary").last()).toHaveValue("10");
+  await next.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Payment schedule" }),
+  ).toBeFocused();
+  await page.getByLabel("Unlock tranches").fill("2");
+  await page.getByLabel("Unit").selectOption("Days");
+  await page.getByLabel("Interval").fill("31");
+  await page.getByRole("button", { name: "Review payroll" }).click();
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "before expiry",
+  );
+  await page.getByLabel("Interval").fill("1");
+  await expect(page.locator("main [role=alert]")).toHaveCount(0);
+  await page.getByText(/Lee, Sam · 12/).click();
+  await expect(
+    page.locator(".schedule details").first().locator(".amount-line b"),
+  ).toHaveText(["5 XLM", "1 XLM", "5 XLM", "1 XLM"]);
+  await expect(page.getByText("6 of 32 notes")).toBeVisible();
+  await capture(page, "team");
+  await page.setViewportSize({ width: 360, height: 800 });
+  await review(page);
+  await expect(page.getByText("Wallet pays 22 XLM plus fees")).toBeVisible();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByLabel("Interval")).toHaveValue("1");
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByLabel("Name", { exact: true }).first()).toHaveValue(
+    "Lee, Sam",
+  );
+  expect(ledger.transactions.size).toBe(0);
 });

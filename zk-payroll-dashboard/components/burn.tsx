@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { attestation, provider, receive, type Attestation } from "@/lib/cctp";
+import { Mark } from "./mark";
 import { message } from "./shell";
 import { Explorer } from "./explorer";
 
@@ -50,12 +51,21 @@ export function Burn({ hash }: { hash: string }) {
   }
   return (
     <div className="burn">
-      <b>USDC burn on Stellar</b>
+      <b>
+        <Mark name="USDC" /> USDC burn on Stellar
+      </b>
       <code>
         <Explorer value={hash} />
       </code>
+      <small>
+        Save this Stellar burn hash separately before switching devices. After
+        testnet events expire, restoring the backup alone may leave the Receive
+        button unavailable.
+      </small>
       {!data && !error && (
-        <p role="status">Waiting for Circle’s attestation…</p>
+        <p role="status">
+          <Mark name="Circle" /> Waiting for Circle’s attestation…
+        </p>
       )}
       {error && <p role="alert">{error}</p>}
       {error && !data && (
@@ -72,14 +82,15 @@ export function Burn({ hash }: { hash: string }) {
         <>
           {tx ? (
             <p role="status">
-              Submitted to Base Sepolia{" "}
+              <Mark name="Base" /> Submitted to Base Sepolia. Check confirmation
+              on BaseScan.{" "}
               <code>
                 <Explorer base value={tx} />
               </code>
             </p>
           ) : wallet === "ready" ? (
             <button disabled={busy} onClick={mint}>
-              Receive on Base Sepolia
+              <Mark name="Base" /> Receive on Base Sepolia
             </button>
           ) : (
             <>

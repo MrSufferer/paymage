@@ -91,11 +91,13 @@ export class Ledger {
   windows: number[] = [];
   throttle = false;
   fundingPage?: Promise<void>;
+  confirmation?: Promise<void>;
   spent = new Set<bigint>();
   lost = false;
   failFunding = false;
   dropFunding = false;
   readUnavailable = false;
+  historyUnavailable = false;
   latestLedgerCloseTime = Math.floor(Date.now() / 1000);
   maxTime = 0;
   swaps = 0;
@@ -196,6 +198,8 @@ export class Ledger {
       const { method, params, id } = request.postDataJSON();
       const respond = (result: unknown) =>
         reply({ id, jsonrpc: "2.0", result });
+      if (method === "getHealth" && this.historyUnavailable)
+        return route.abort();
       if (method === "getHealth")
         return respond({ oldestLedger, latestLedger });
       if (method === "getEvents") {
@@ -254,6 +258,7 @@ export class Ledger {
         return respond({ events, cursor: eventCursor(end - 1, 0xffffffff) });
       }
       if (method === "getTransaction") {
+        await this.confirmation;
         if (this.lost) expect(this.reads).toBeGreaterThan(0);
         return respond({
           latestLedger,

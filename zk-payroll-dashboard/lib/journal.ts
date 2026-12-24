@@ -15,6 +15,7 @@ export type FundingForm = {
 };
 export type Entry = {
   hash?: string;
+  token?: Token;
   run: string;
   pending?: {
     employer: string;
@@ -39,6 +40,7 @@ export function createEntry(
   }));
   return {
     run: String(run),
+    token: form.token,
     pending: { employer, root: String(root), form },
     slips,
   };

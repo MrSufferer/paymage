@@ -1,7 +1,12 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Explorer, RunNumber } from "@/components/explorer";
-import { Plus, Trash2, ArrowRight, LockKeyhole } from "lucide-react";
+import { Plus, Trash2, ArrowRight, Check, UserPlus } from "lucide-react";
+import { Mark } from "@/components/mark";
+import { TeamImport } from "@/components/team-import";
+import { Schedule, recordedSchedule } from "@/components/schedule";
+import { Progress } from "@/components/progress";
+import { validatePerson } from "@/lib/team";
 import { xdr } from "@stellar/stellar-sdk";
 import {
   CopyButton,
@@ -77,11 +82,77 @@ export default function Pay() {
   const [expired, setExpired] = useState<string[]>([]);
   const [retry, setRetry] = useState<FundingForm>();
   const [myCode, setMyCode] = useState("");
+  const [stage, setStage] = useState(0);
+  const [timing, setTiming] = useState({ start: 0, fixed: false });
+  const title = useRef<HTMLHeadingElement>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  const [confirmed, setConfirmed] = useState("");
+  const steps = ["People", "Schedule", "Review"];
+  const existing = saved ?? (hydrated ? entries() : []);
+  const team = people.filter((p) => p.name || p.code || p.salary);
   const plan = preview(people, token, Number(count));
 
   const deposit = plan.total + (earn ? earnBuffer : 0n);
 
+  const step = Number(interval) * (days ? 86400 : 60);
+  const duration = Number(expiry) * 86400;
+  const validTimes =
+    Number.isInteger(Number(interval)) &&
+    Number(interval) >= 1 &&
+    Number(interval) <= 5256000 &&
+    Number.isInteger(Number(expiry)) &&
+    Number(expiry) >= 31 &&
+    Number(expiry) <= 3650;
+  const scheduleError = !validTimes
+    ? "Enter a whole interval from 1 to 5256000 and an expiry from 31 to 3650 days."
+    : step * (Number(count) - 1) >= duration
+      ? "All tranches must unlock before expiry."
+      : "";
+  function move(next: number) {
+    setError("");
+    setTiming({ start: now(), fixed: false });
+    setStage(next);
+    requestAnimationFrame(() => title.current?.focus());
+  }
+  useEffect(() => {
+    if (error) alert.current?.focus();
+  }, [error]);
+
+  async function advance() {
+    if (busy) return;
+    if (stage === 2) return fund();
+    setError("");
+    if (stage === 0) {
+      setBusy("Checking pay codes…");
+      try {
+        for (const [i, person] of people.entries()) {
+          try {
+            await validatePerson(person, token);
+          } catch (e) {
+            setError("Row " + (i + 1) + " · " + message(e));
+            return;
+          }
+        }
+        setPeople(
+          people.map((p) => ({
+            ...p,
+            code: p.code.trim(),
+            name: p.name.trim(),
+          })),
+        );
+      } finally {
+        setBusy("");
+      }
+    } else if (!plan.parts || scheduleError) {
+      setError(plan.error || scheduleError);
+      return;
+    }
+    move(stage + 1);
+  }
+
   function restoreForm(form: FundingForm) {
+    setStage(0);
+    requestAnimationFrame(() => title.current?.focus());
     setPeople(form.people);
     setToken(form.token);
     setCount(form.count);
@@ -101,6 +172,7 @@ export default function Pay() {
           if (status === "funded") return true;
           if (status === "failed") {
             discard(entry);
+            setTiming({ start: now(), fixed: false });
             setRetry(entry.pending?.form);
             setError(failedMessage);
           } else if (removeExpired) {
@@ -152,8 +224,10 @@ export default function Pay() {
     setRetry(undefined);
     if (!wallet)
       return setError("Choose Freighter or use a test wallet first.");
-    if ("error" in plan) return setError(plan.error!);
+    if (!plan.parts || scheduleError)
+      return setError(plan.error || scheduleError);
     try {
+      setSaved(entries());
       setBusy("Checking pay codes…");
       const owners = await Promise.all(
         people.map((p) => readCode(p.code.trim())),
@@ -165,11 +239,11 @@ export default function Pay() {
             display(deposit) +
             " " +
             token +
-            " plus network fees.",
+            " plus network fees. Top up the wallet or reduce the payroll.",
         );
       const start = now();
-      const expires = BigInt(start + Number(expiry) * 86400);
-      const step = Number(interval) * (days ? 86400 : 60);
+      setTiming({ start, fixed: true });
+      const expires = BigInt(start + duration);
       if (start + step * (Number(count) - 1) >= expires)
         throw Error("All tranches must unlock before expiry.");
       const { inputs, drafts } = prepare(
@@ -187,9 +261,9 @@ export default function Pay() {
         { people, token, count, interval, days, expiry, earn, myCode },
         drafts,
       );
-      setBusy("Proving in your browser…");
+      setBusy("proof");
       const proof = await prove("Fund", inputs);
-      setBusy("Waiting for signature and confirmation…");
+      setBusy("prepare");
       let pending: Entry | undefined;
       try {
         const { hash } = await submit(
@@ -211,7 +285,12 @@ export default function Pay() {
             " " +
             token +
             (earn ? " including the 0.0001 XLM Blend buffer." : ".") +
-            " Expires " +
+            "\nFirst unlock fixed at " +
+            date(BigInt(start)) +
+            (Number(count) > 1
+              ? ". Signing delays can leave several payments ready at confirmation."
+              : ".") +
+            " Claims require confirmed funding. Expires " +
             date(expires) +
             ".",
           (hash, maxTime) => {
@@ -221,11 +300,13 @@ export default function Pay() {
               pending: { ...entry.pending, maxTime },
             };
             save(pending);
+            setBusy("signature");
           },
           () => {
             if (pending) discard(pending);
             pending = undefined;
           },
+          () => setBusy("ledger"),
         );
         save({ ...entry, hash, pending: undefined });
       } catch (error) {
@@ -241,276 +322,508 @@ export default function Pay() {
         if (!(await check(pending))) return;
       }
       setPeople([blank]);
+      setStage(0);
+      setConfirmed(entry.run);
+      requestAnimationFrame(() =>
+        document.getElementById("saved-" + entry.run)?.focus(),
+      );
       refresh();
     } catch (e) {
-      setError(message(e));
+      setTiming({ start: now(), fixed: false });
+      const detail = message(e);
+      setError(
+        detail === "Signature rejected."
+          ? detail + " Review the amounts and sign again when ready."
+          : detail,
+      );
     } finally {
       setBusy("");
       setSaved(entries());
     }
   }
+  const pending = existing.find(({ pending }) => {
+    const form = pending?.form;
+    return (
+      form &&
+      form.token === token &&
+      form.people.length === people.length &&
+      form.people.every(
+        (p, i) => p.code === people[i].code && p.salary === people[i].salary,
+      )
+    );
+  });
   return (
     <>
-      <h1>Pay a team</h1>
+      <div className="page-title">
+        <h1>Pay a team</h1>
+      </div>
+      {error && (
+        <p role="alert" tabIndex={-1} ref={alert}>
+          {error}
+        </p>
+      )}
       {retry && (
         <button disabled={!!busy} onClick={() => restoreForm(retry)}>
           Restore failed payroll
         </button>
       )}
-      {(saved ?? (hydrated ? entries() : [])).map((entry) => (
-        <section className="panel saved" key={entry.run}>
-          {entry.pending ? (
-            <>
-              <div className="actions">
-                {expired.includes(entry.run)
-                  ? "Funding expired"
-                  : "Awaiting funding"}{" "}
-                · <RunNumber id={entry.run} />
-              </div>
-              <button
-                disabled={!!busy}
-                onClick={async () => {
-                  setError("");
-                  if (await check(entry)) refresh();
-                }}
-              >
-                Check run
-              </button>
-              {expired.includes(entry.run) && (
-                <button disabled={!!busy} onClick={() => check(entry, true)}>
-                  Remove expired entry and restore form
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              <h2>Private payslips</h2>
-              <div className="actions">
-                <RunNumber id={entry.run} />
-                {entry.hash && (
-                  <Explorer value={entry.hash}>Funding transaction</Explorer>
+      {existing
+        .toSorted(
+          (a, b) => Number(b.run === confirmed) - Number(a.run === confirmed),
+        )
+        .map((entry) => {
+          const recorded = !entry.pending && recordedSchedule(entry);
+          return (
+            <section
+              className="panel saved"
+              key={entry.run}
+              id={"saved-" + entry.run}
+              tabIndex={-1}
+            >
+              <div className="row">
+                <div className="actions">
+                  <RunNumber id={entry.run} />
+                </div>
+                {entry.pending ? (
+                  <span className="tag wait">
+                    {expired.includes(entry.run)
+                      ? "Funding expired"
+                      : "Awaiting funding"}
+                  </span>
+                ) : (
+                  <span className="tag">
+                    Funded {recorded && "· " + recorded.total}
+                  </span>
                 )}
               </div>
-              <p>
-                Send each link privately to its owner. These links are saved in
-                this browser.
-              </p>
-              {entry.slips.map(({ name, data, mine }, i) => {
-                const url = location.origin + "/me" + data;
-                return (
-                  <div className="row" key={i}>
-                    <b>{name}</b>
-                    <a
-                      className={mine ? "button primary" : undefined}
-                      href={url}
+              {entry.pending ? (
+                <>
+                  <p>
+                    Check Stellar before retrying. This browser has saved the
+                    payslips.
+                  </p>
+                  <div className="actions">
+                    <button
+                      disabled={!!busy}
+                      onClick={async () => {
+                        setError("");
+                        setBusy("Checking run…");
+                        if (await check(entry)) {
+                          if (pending?.run === entry.run && stage === 2) {
+                            setPeople([blank]);
+                            setStage(0);
+                          }
+                          setConfirmed(entry.run);
+                          refresh();
+                        }
+                        setBusy("");
+                      }}
                     >
-                      {mine ? "Open my payslip" : "Open payslip"}
-                    </a>
-                    <CopyButton value={url} label="Copy link" />
+                      Check run
+                    </button>
+                    {expired.includes(entry.run) && (
+                      <button
+                        disabled={!!busy}
+                        onClick={async () => {
+                          setBusy("Checking expiry…");
+                          await check(entry, true);
+                          setBusy("");
+                        }}
+                      >
+                        Remove expired entry and restore form
+                      </button>
+                    )}
                   </div>
-                );
-              })}
-            </>
-          )}
-        </section>
-      ))}
+                </>
+              ) : (
+                <>
+                  <div className="seam" />
+                  <div className="row">
+                    <h2>Private payslips</h2>
+                    {entry.hash && (
+                      <Explorer value={entry.hash}>
+                        Funding transaction
+                      </Explorer>
+                    )}
+                  </div>
+                  <p>
+                    Send each link privately to its owner. These links are saved
+                    in this browser.
+                  </p>
+                  {entry.slips.map(({ name, data, mine }, i) => {
+                    const url = location.origin + "/me" + data;
+                    return (
+                      <div className="delivery" key={i}>
+                        <div className="row">
+                          <b>{name}</b>
+                          <div className="actions">
+                            <a
+                              className={mine ? "button primary" : undefined}
+                              href={url}
+                            >
+                              {mine ? "Open my payslip" : "Open payslip"}
+                            </a>
+                            <CopyButton value={url} label="Copy link" />
+                          </div>
+                        </div>
+                        {recorded && (
+                          <details>
+                            <summary>Recorded unlocks</summary>
+                            {recorded.notes[i].map((note) => (
+                              <div className="amount-line" key={note.index}>
+                                <span>{date(note.unlockAt)}</span>
+                                <b>
+                                  {display(note.amount)} {entry.token}
+                                </b>
+                              </div>
+                            ))}
+                          </details>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </section>
+          );
+        })}
       <form
-        className="grid"
+        className="grid payroll"
         onSubmit={(e) => {
           e.preventDefault();
-          fund();
+          void advance();
         }}
       >
-        <fieldset disabled={!!busy} className="stack">
-          <section className="panel">
-            <h2>People</h2>
-            {people.map((p, i) => (
-              <div className="person" key={i}>
-                {(["name", "code", "salary"] as const).map((key) => (
-                  <label key={key}>
-                    {key === "code"
-                      ? "Pay code"
-                      : key === "salary"
-                        ? "Salary"
-                        : "Name"}
+        <fieldset
+          className="panel"
+          disabled={!!busy}
+          onChange={() => {
+            if (!pending) setError("");
+          }}
+        >
+          <ol className="steps">
+            {steps.map((name, i) => (
+              <li key={name} aria-current={stage === i ? "step" : undefined}>
+                <span>{stage > i ? <Check size={16} /> : i + 1}</span>
+                {name}
+              </li>
+            ))}
+          </ol>
+          <div className="reveal" key={stage}>
+            <h2 tabIndex={-1} ref={title}>
+              {
+                ["Who are you paying?", "Payment schedule", "Review payroll"][
+                  stage
+                ]
+              }
+            </h2>
+            {stage === 0 && (
+              <>
+                <p>
+                  Ask each person to use Copy pay code on Get paid. To try both
+                  roles in this browser, add yourself.
+                </p>
+                <div className="row team-tools">
+                  <label>
+                    Token
+                    <span className="token-select">
+                      <Mark name={token} />
+                      <select
+                        value={token}
+                        onChange={(e) => {
+                          setToken(e.target.value as Token);
+                          setEarn(false);
+                        }}
+                      >
+                        <option>XLM</option>
+                        <option value="USDC">Circle USDC</option>
+                      </select>
+                    </span>
+                  </label>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      disabled={
+                        team.length >= 32 ||
+                        people.some((p) => !!myCode && p.code === myCode)
+                      }
+                      onClick={addMyself}
+                    >
+                      <UserPlus /> Add myself
+                    </button>
+                    <TeamImport
+                      token={token}
+                      capacity={32 - team.length}
+                      onAdd={(rows) => setPeople([...team, ...rows])}
+                    />
+                  </div>
+                </div>
+                {token === "USDC" && (
+                  <p>
+                    Open the test wallet menu and choose Swap XLM for USDC to
+                    get test funds.
+                  </p>
+                )}
+                {people.map((person, i) => (
+                  <div className="person" key={i}>
+                    {(["name", "code", "salary"] as const).map((key) => (
+                      <label key={key}>
+                        {key === "code"
+                          ? "Pay code"
+                          : key === "salary"
+                            ? "Salary"
+                            : "Name"}
+                        <span className="entry">
+                          <input
+                            required
+                            maxLength={key === "name" ? 80 : 90}
+                            inputMode={key === "salary" ? "decimal" : "text"}
+                            value={person[key]}
+                            placeholder={
+                              key === "name"
+                                ? "Full name"
+                                : key === "code"
+                                  ? "pm1…"
+                                  : "0.00"
+                            }
+                            onChange={(e) =>
+                              setPeople(
+                                people.map((row, j) =>
+                                  i === j
+                                    ? { ...row, [key]: e.target.value }
+                                    : row,
+                                ),
+                              )
+                            }
+                          />
+                          {key === "salary" && (
+                            <span aria-hidden="true">{token}</span>
+                          )}
+                        </span>
+                      </label>
+                    ))}
+                    {people.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={"Remove person " + (i + 1)}
+                        onClick={() =>
+                          setPeople(people.filter((_, j) => j !== i))
+                        }
+                      >
+                        <Trash2 />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="quiet"
+                  disabled={people.length >= 32}
+                  onClick={() => setPeople([...people, blank])}
+                >
+                  <Plus /> Add person
+                </button>
+              </>
+            )}
+            {stage === 1 && (
+              <>
+                <p>
+                  Tranches divide each salary into payments, one per interval.
+                  Allow at least 31 days for expiry.
+                </p>
+                <div className="fields">
+                  <label>
+                    Unlock tranches
                     <input
+                      type="number"
+                      min="1"
+                      max="32"
                       required
-                      maxLength={key === "name" ? 80 : 90}
-                      inputMode={key === "salary" ? "decimal" : "text"}
-                      value={p[key]}
-                      placeholder={
-                        key === "name"
-                          ? "Full name"
-                          : key === "code"
-                            ? "pm1…"
-                            : "0.00"
-                      }
-                      onChange={(e) =>
-                        setPeople(
-                          people.map((row, j) =>
-                            i === j ? { ...row, [key]: e.target.value } : row,
-                          ),
-                        )
-                      }
+                      value={count}
+                      onChange={(e) => setCount(e.target.value)}
                     />
                   </label>
-                ))}
-                {people.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label={"Remove person " + (i + 1)}
-                    onClick={() => setPeople(people.filter((_, j) => j !== i))}
-                  >
-                    <Trash2 />
-                  </button>
+                  <label>
+                    Interval
+                    <input
+                      type="number"
+                      min="1"
+                      max="5256000"
+                      required
+                      value={interval}
+                      onChange={(e) => setInterval(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Unit
+                    <select
+                      value={days ? "Days" : "Minutes"}
+                      onChange={(e) => setDays(e.target.value === "Days")}
+                    >
+                      <option>Minutes</option>
+                      <option>Days</option>
+                    </select>
+                  </label>
+                  <label>
+                    Expires in days
+                    <input
+                      type="number"
+                      min="31"
+                      max="3650"
+                      required
+                      value={expiry}
+                      onChange={(e) => setExpiry(e.target.value)}
+                    />
+                  </label>
+                </div>
+                {token === "XLM" && (
+                  <>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={earn}
+                        onChange={(e) => setEarn(e.target.checked)}
+                      />
+                      <Mark name="Blend" /> Earn yield with Blend while locked
+                    </label>
+                    <small>
+                      Blend adds a 0.0001 XLM rounding buffer. Pool losses can
+                      reduce payouts. Any leftover buffer and yield return to
+                      you on reclaim.
+                    </small>
+                  </>
                 )}
-              </div>
-            ))}
-            <div className="actions">
-              <button
-                type="button"
-                disabled={people.length >= 32}
-                onClick={() => setPeople([...people, blank])}
-              >
-                <Plus />
-                Add person
-              </button>
-              <button
-                type="button"
-                disabled={
-                  people.length >= 32 ||
-                  people.some((p) => !!myCode && p.code === myCode)
-                }
-                onClick={addMyself}
-              >
-                Add myself
-              </button>
-            </div>
-          </section>
-          <section className="panel">
-            <h2>Payment schedule</h2>
-            <div className="fields">
-              <label>
-                Token
-                <select
-                  value={token}
-                  onChange={(e) => {
-                    setToken(e.target.value as Token);
-                    setEarn(false);
-                  }}
-                >
-                  <option>XLM</option>
-                  <option value="USDC">Circle USDC</option>
-                </select>
-              </label>
-              <label>
-                Unlock tranches
-                <input
-                  type="number"
-                  min="1"
-                  max="32"
-                  value={count}
-                  required
-                  onChange={(e) => setCount(e.target.value)}
-                />
-              </label>
-              <label>
-                Interval
-                <input
-                  type="number"
-                  min="1"
-                  max="5256000"
-                  required
-                  value={interval}
-                  onChange={(e) => setInterval(e.target.value)}
-                />
-              </label>
-              <label>
-                Unit
-                <select
-                  value={days ? "Days" : "Minutes"}
-                  onChange={(e) => setDays(e.target.value === "Days")}
-                >
-                  <option>Minutes</option>
-                  <option>Days</option>
-                </select>
-              </label>
-              <label>
-                Expires in days
-                <input
-                  type="number"
-                  min="31"
-                  max="3650"
-                  required
-                  value={expiry}
-                  onChange={(e) => setExpiry(e.target.value)}
-                />
-              </label>
-            </div>
-            <p>
-              The first tranche unlocks at funding. Allow at least 31 days for
-              expiry.
-            </p>
-            {token === "XLM" ? (
-              <>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={earn}
-                    onChange={(e) => setEarn(e.target.checked)}
-                  />
-                  Earn yield with Blend while locked
-                </label>
-                <p>Pool losses would reduce what this run can pay.</p>
+                {scheduleError && !error && (
+                  <p className="warning">{scheduleError}</p>
+                )}
               </>
-            ) : (
-              <p>Open your test wallet above to swap XLM for Circle USDC.</p>
             )}
-          </section>
-        </fieldset>
-        <aside className="panel">
-          <h2>Run total</h2>
-          <strong className="amount">
-            {display(plan.total)} {token}
-          </strong>
-          {earn && (
-            <>
-              <p>
-                Blend adds a 1,000 stroop buffer (0.0001 XLM) for rounding. The
-                remainder returns to you on reclaim.
-              </p>
-              <b>Wallet pays {display(deposit)} XLM plus fees</b>
-            </>
-          )}
-          <div className="meter" aria-hidden="true">
-            {Array.from({ length: 32 }, (_, i) => (
-              <i
-                key={i}
-                className={i < (plan.parts?.length ?? 0) ? "used" : ""}
+            {stage === 2 && (
+              <>
+                <p>
+                  Check each employee and pay code before signing. The proof
+                  confirms the notes add up to the payroll. Names and payslip
+                  links stay in this browser.
+                </p>
+                {people.map((p, i) => (
+                  <div key={i} className="review-person">
+                    <div className="amount-line">
+                      <b>{p.name}</b>
+                      <b>
+                        {p.salary} {token}
+                      </b>
+                    </div>
+                    <code>{p.code}</code>
+                  </div>
+                ))}
+              </>
+            )}
+            {stage > 0 && plan.parts && !scheduleError && (
+              <Schedule
+                people={people}
+                parts={plan.parts}
+                token={token}
+                start={timing.start}
+                fixed={timing.fixed}
+                step={step}
+                expires={BigInt(timing.start + duration)}
               />
-            ))}
+            )}
           </div>
-          <b aria-live="polite">{plan.parts?.length ?? 0} of 32 notes</b>
-          {plan.parts ? (
-            <p>
-              {plan.standard
-                ? "Standard amounts help different claims look alike."
-                : "Using exact tranche amounts. Distinctive amounts may identify someone."}
-            </p>
-          ) : (
-            people.every((p) => p.salary) && <p role="alert">{plan.error}</p>
-          )}
-          <hr />
-          <p>
-            <LockKeyhole /> Names and payslips stay in this browser.
-          </p>
-          <button disabled={!!busy} className="primary wide">
-            Prove and fund <ArrowRight />
-          </button>
-          {!wallet && <p>Choose a wallet above to sign once.</p>}
-          <div role="status">{busy}</div>
-          {error && <p role="alert">{error}</p>}
-        </aside>
+        </fieldset>
+        <div className="checkout">
+          <aside className="panel debit">
+            <h2>Run total</h2>
+            <div className="amount-line">
+              <span>Payroll</span>
+              <b>
+                {plan.parts ? display(plan.total) + " " + token : "Pending"}
+              </b>
+            </div>
+            {earn && (
+              <div className="amount-line">
+                <span>Blend buffer</span>
+                <b>0.0001 XLM</b>
+              </div>
+            )}
+            <div className="amount-line">
+              <span>Network fees</span>
+              <b>Extra in XLM</b>
+            </div>
+            <div className="seam" />
+            <div className="debit-total">
+              {plan.parts
+                ? "Wallet pays " + display(deposit) + " " + token + " plus fees"
+                : "Enter salaries to see the debit"}
+            </div>
+            <div className="meter" aria-hidden="true">
+              {Array.from({ length: 32 }, (_, i) => (
+                <i
+                  key={i}
+                  className={i < (plan.parts?.length ?? 0) ? "used" : ""}
+                />
+              ))}
+            </div>
+            <b aria-live="polite">{plan.parts?.length ?? "—"} of 32 notes</b>
+            {plan.parts ? (
+              <p>
+                {plan.standard
+                  ? "Standard amounts help different claims look alike."
+                  : "Using exact tranche amounts. Distinctive amounts may identify someone."}
+              </p>
+            ) : (
+              people.every((p) => p.salary) && (
+                <p className="warning">{plan.error}</p>
+              )
+            )}
+            {stage === 2 && (
+              <>
+                <p>
+                  Claim amounts, destinations and signing wallets are public.
+                </p>
+                {!wallet && <p>Choose a wallet above to sign once.</p>}
+                {!!pending && (
+                  <p>Check the saved run above before funding again.</p>
+                )}
+              </>
+            )}
+          </aside>
+          <div className="dock">
+            <Progress
+              busy={busy}
+              funding
+              amount={display(deposit) + " " + token}
+            />
+            <div className="actions">
+              {stage > 0 && (
+                <button
+                  disabled={!!busy}
+                  type="button"
+                  onClick={() => move(stage - 1)}
+                >
+                  Back
+                </button>
+              )}
+              <span className="compact">
+                {plan.parts
+                  ? display(deposit) + " " + token + " + fees"
+                  : "Pending"}
+              </span>
+              <button
+                disabled={!!busy || (stage === 2 && !!pending)}
+                className="primary"
+                type="submit"
+              >
+                {
+                  ["Continue to schedule", "Review payroll", "Prove and fund"][
+                    stage
+                  ]
+                }{" "}
+                <ArrowRight />
+              </button>
+            </div>
+          </div>
+        </div>
       </form>
     </>
   );
