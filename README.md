@@ -19,13 +19,13 @@ The employer knows every salary. A distinctive amount, a known address or a reus
 Use one browser for both roles. The test wallet gets test XLM from Friendbot. You can also connect Freighter on testnet.
 
 1. Open **Pay a team** and choose **Use a test wallet**. Click **Add myself** to fill the pay code for this browser.
-2. Enter `Alex` under **Name** and `10` under **Salary**. Keep **Token** set to XLM. Set **Unlock tranches** to `2`, **Interval** to `5` and **Unit** to **Minutes**.
-3. Check **Earn yield with Blend while locked**. Review the 10 XLM payroll and the 0.0001 XLM buffer. Click **Prove and fund**, then **Sign transaction**. The wallet pays 10.0001 XLM plus network fees.
+2. Enter `Alex` under **Name** and `10` under **Salary**. Keep **Token** set to XLM. Click **Continue to schedule**. Set **Unlock tranches** to `2`, **Interval** to `5` and **Unit** to **Minutes**.
+3. Check **Earn yield with Blend while locked**. Click **Review payroll** and check the 10 XLM payroll and the 0.0001 XLM buffer. Click **Prove and fund**, then **Sign transaction**. The wallet pays 10.0001 XLM plus network fees.
 4. Click **Open my payslip**. Look for a 5 XLM note marked **Ready** and another marked **Locked** with a countdown.
 5. Choose **Use a fresh test address**. Click **Claim** beside the ready note, then **Sign transaction**. Wait for **Claimed**.
 6. Follow the **Run #** link. Check the 10 XLM total, 5 XLM claimed and the fresh destination. **Claim transaction** opens Stellar Expert.
 
-For a team, each employee opens **Get paid**, selects **Back up**, then uses **Copy pay code** to send the code to the employer. The employer enters each person’s details and uses **Copy link** to send each payslip privately.
+For a team, each employee opens **Get paid**, selects **Back up**, then uses **Copy pay code** to send the code to the employer. The employer enters each person’s details, or adds several rows with **Paste team**, and uses **Copy link** to send each payslip privately.
 
 | Employer | Employee | Public run |
 | --- | --- | --- |
@@ -63,8 +63,8 @@ A Web Worker generates and checks each Groth16 proof locally. Soroban verifies i
 
 ## Payment options
 
-- **Tranches.** The first payment unlocks at funding. Set the interval in minutes or days. All tranches must unlock before expiry.
-- **Circle USDC.** Open the test wallet menu and choose **Swap XLM for USDC**. For a USDC claim, choose Stellar or **Base Sepolia via CCTP**. The contract burns USDC on Stellar. After Circle confirms, a Base Sepolia wallet with test ETH can submit **Receive on Base Sepolia**.
+- **Tranches.** The browser sets the first unlock when it starts preparing the funding proof. Claims open once Stellar confirms the funding. Set the interval in minutes or days. All tranches must unlock before expiry.
+- **Circle USDC.** Open the test wallet menu and choose **Swap XLM for USDC**. For a USDC claim, choose Stellar or **Base Sepolia via CCTP**. The contract burns USDC on Stellar. After Circle confirms, a Base Sepolia wallet with test ETH can submit **Receive on Base Sepolia**. The app asks the wallet to add that network if it is missing.
 - **Blend.** The dashboard offers yield for XLM. The employer supplies an extra 0.0001 XLM to cover pool rounding. Pool losses can reduce what the run can pay.
 - **Reclaim.** After expiry, anyone can submit **Reclaim for employer** when funds remain. The employer receives the balance, including any remaining buffer and yield.
 
@@ -85,10 +85,12 @@ A Web Worker generates and checks each Groth16 proof locally. Soroban verifies i
 | XLM with Blend in the browser | [Fund XLM](https://stellar.expert/explorer/testnet/tx/55ffb824c9151e2233f7675c8cd0805f24c6816cb542967177f6e4af9803b4c0) | [Claim XLM](https://stellar.expert/explorer/testnet/tx/20c74d167bf34c41adbc8c9bf619de307fa3084dbe0e99bd542c7020cfdacc92) |
 | Circle USDC in the browser | [Fund USDC](https://stellar.expert/explorer/testnet/tx/b9ca996177951eec9e1bc8b1a18f7f042ae405e78a3a4566410ea4c3b3d6fb07) | [Claim via CCTP](https://stellar.expert/explorer/testnet/tx/b75ed50ac09133e3d3fe8c1455cadd08d1322929e6d1dd7a0cda2ba3206c7318) |
 | Blend | [Fund in ledger 6397329](https://stellar.expert/explorer/testnet/tx/0bafcdf67656d92c736f1291f573d9b92e0fd79aeb4100064a593f01b6a92a8e) | [Claim](https://stellar.expert/explorer/testnet/tx/cdaf22eaf39f5d1b1695cdc35353c99e09f4d4e80a6e6d453e145f870427512f) |
+| XLM with Blend, signed in Freighter | [Fund XLM](https://stellar.expert/explorer/testnet/tx/101cb29451e212a8bf67b013f3bbf4bbb01a55c20ff40bd0a76e5c8f35500241) | [Claim XLM](https://stellar.expert/explorer/testnet/tx/d2379ea03ca26d9be673d9ef2d0cfdb66fee6c655f83403172823895526fa35c) |
+| Circle USDC, signed in Freighter and MetaMask | [Fund USDC](https://stellar.expert/explorer/testnet/tx/7477cdc7bb46d2439c00a090acb53229128b5cd03cee7ffd1ff792eff1ecf95a) | [Claim via CCTP](https://stellar.expert/explorer/testnet/tx/696a1e77fc7784f96088a3e457ed90a70af9e21c5946c125df8311f4e958d68b) · [Receive on Base Sepolia](https://sepolia.basescan.org/tx/0x01c3172692e7da9646357986c978c14566cdec2b163564cbb91953e17188e6f5) |
 
 A [second employer funded another run in ledger 6397329](https://stellar.expert/explorer/testnet/tx/f771c49cd8a6a2af21a887855d6657a2bb7df557e44c4c891d21008293aa0a16).
 
-Circle's attestation service confirmed the CCTP burn. Receiving on Base Sepolia was simulated with `eth_call` and accepted. No mint transaction was sent.
+In the Freighter USDC run, Circle attested the burn. MetaMask then submitted the [receipt on Base Sepolia](https://sepolia.basescan.org/tx/0x01c3172692e7da9646357986c978c14566cdec2b163564cbb91953e17188e6f5), and 1 USDC reached the address chosen on the payslip.
 
 ## Repository layout
 

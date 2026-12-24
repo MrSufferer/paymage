@@ -51,8 +51,9 @@ PayMage uses Nethermind’s Stellar privacy-pools reference implementation and H
 - [Payroll contract on Stellar Expert](https://stellar.expert/explorer/testnet/contract/CAXIDK7KL2E3U3K4XTZPKX5EIST7BJ64QHOKG77OYTBDPH3UGQXAK6YZ)
 - [Browser XLM funding with Blend](https://stellar.expert/explorer/testnet/tx/55ffb824c9151e2233f7675c8cd0805f24c6816cb542967177f6e4af9803b4c0) · [XLM claim](https://stellar.expert/explorer/testnet/tx/20c74d167bf34c41adbc8c9bf619de307fa3084dbe0e99bd542c7020cfdacc92)
 - [Browser USDC funding](https://stellar.expert/explorer/testnet/tx/b9ca996177951eec9e1bc8b1a18f7f042ae405e78a3a4566410ea4c3b3d6fb07) · [CCTP claim and burn](https://stellar.expert/explorer/testnet/tx/b75ed50ac09133e3d3fe8c1455cadd08d1322929e6d1dd7a0cda2ba3206c7318)
+- [Freighter USDC funding](https://stellar.expert/explorer/testnet/tx/7477cdc7bb46d2439c00a090acb53229128b5cd03cee7ffd1ff792eff1ecf95a) · [CCTP claim and burn](https://stellar.expert/explorer/testnet/tx/696a1e77fc7784f96088a3e457ed90a70af9e21c5946c125df8311f4e958d68b) · [Receipt on Base Sepolia](https://sepolia.basescan.org/tx/0x01c3172692e7da9646357986c978c14566cdec2b163564cbb91953e17188e6f5)
 
-Circle's attestation service confirmed the CCTP burn. Receiving on Base Sepolia was simulated with `eth_call` and accepted. No mint transaction was sent.
+In the Freighter USDC run, Circle attested the burn. MetaMask then submitted the receipt on Base Sepolia, and 1 USDC reached the address chosen on the payslip.
 
 ## Known limits
 
@@ -64,4 +65,4 @@ Circle's attestation service confirmed the CCTP burn. Receiving on Base Sepolia 
 
 ## Next steps
 
-Verify a Base Sepolia receipt with a submitted mint transaction. Test recovery on a second device with employees. Arrange an independent review of the circuits and contracts and a multi-party ceremony for the proving keys.
+Test recovery on a second device with employees. Arrange an independent review of the circuits and contracts and a multi-party ceremony for the proving keys.
