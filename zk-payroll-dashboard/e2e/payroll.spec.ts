@@ -159,6 +159,7 @@ test("production headers allow the local prover and Freighter signing", async ({
       if (data?.source !== "FREIGHTER_EXTERNAL_MSG_REQUEST") return;
       const bridge = window as typeof window & {
         signForTest(tx: string): Promise<string>;
+        freighterNetwork?: string;
       };
       const signedTransaction =
         data.type === "SUBMIT_TRANSACTION"
@@ -172,6 +173,10 @@ test("production headers allow the local prover and Freighter signing", async ({
           isAllowed: true,
           signerAddress: publicKey,
           signedTransaction,
+          networkDetails: {
+            network: "",
+            networkPassphrase: bridge.freighterNetwork,
+          },
         },
         location.origin,
       );
@@ -193,6 +198,16 @@ test("production headers allow the local prover and Freighter signing", async ({
   );
   expect(policy).toContain("'wasm-unsafe-eval'");
   expect(policy).not.toMatch(/'unsafe-eval'|report-uri/);
+  const useNetwork = (passphrase: string) =>
+    page.evaluate((value) => {
+      Object.assign(window, { freighterNetwork: value });
+    }, passphrase);
+  const alert = page.locator("main [role=alert]");
+  await useNetwork(Networks.PUBLIC);
+  await page.getByRole("button", { name: "Freighter" }).click();
+  await expect(alert).toContainText("Switch it to Test Net");
+  await expect(page.locator(".wallet button")).toHaveCount(2);
+  await useNetwork(Networks.TESTNET);
   await page.getByRole("button", { name: "Freighter" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
   await page.getByText("Add myself").click();
@@ -200,6 +215,11 @@ test("production headers allow the local prover and Freighter signing", async ({
   await page.getByLabel("Salary").fill("1");
   await schedule(page);
   await review(page);
+  await useNetwork(Networks.PUBLIC);
+  await page.getByText("Prove and fund").click();
+  await expect(alert).toContainText("Switch it to Test Net");
+  expect(ledger.transactions.size).toBe(0);
+  await useNetwork(Networks.TESTNET);
   await page.getByText("Prove and fund").click();
   await expect(page.getByText("Open my payslip")).toBeVisible();
   expect(ledger.employer).toBe(pair.publicKey());

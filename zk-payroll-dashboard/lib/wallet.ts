@@ -85,10 +85,18 @@ export async function connect(
   const { address, error } = await freighter.requestAccess();
   if (!address || error)
     throw Error("Allow access in the Freighter extension on testnet.");
+  async function requireTestnet() {
+    const network = await freighter.getNetwork();
+    if (network.error || network.networkPassphrase !== networkPassphrase)
+      throw Error("Freighter is on another network. Switch it to Test Net.");
+  }
+  await requireTestnet();
   return {
     address,
     test,
     async sign(tx) {
+      // The network can change after the wallet connects.
+      await requireTestnet();
       const signed = await freighter.signTransaction(tx.toXDR(), {
         networkPassphrase,
         address,

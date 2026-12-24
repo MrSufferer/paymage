@@ -1,5 +1,12 @@
 export type Attestation = { message: string; attestation: string };
 const transmitter = "0xe737e5cebeeba77efe34d4aa090756590b1ce275";
+const baseSepolia = {
+  chainId: "0x14a34",
+  chainName: "Base Sepolia",
+  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  rpcUrls: ["https://sepolia.base.org"],
+  blockExplorerUrls: ["https://sepolia.basescan.org"],
+};
 
 export async function attestation(
   hash: string,
@@ -61,10 +68,22 @@ export async function receive(data: Attestation) {
   const [from] = (await wallet.request({
     method: "eth_requestAccounts",
   })) as string[];
-  await wallet.request({
+  const network = {
     method: "wallet_switchEthereumChain",
-    params: [{ chainId: "0x14a34" }],
-  });
+    params: [{ chainId: baseSepolia.chainId }],
+  };
+  try {
+    await wallet.request(network);
+  } catch (error) {
+    // 4902: the wallet does not know this chain yet.
+    if ((error as { code?: number })?.code !== 4902) throw error;
+    await wallet.request({
+      method: "wallet_addEthereumChain",
+      params: [baseSepolia],
+    });
+    // Adding a chain does not guarantee that the wallet selects it.
+    await wallet.request(network);
+  }
   return (await wallet.request({
     method: "eth_sendTransaction",
     params: [{ from, to: transmitter, data: calldata(data) }],
