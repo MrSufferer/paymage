@@ -1,6 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
-const baseURL = "http://127.0.0.1:3300";
+const port = process.env.E2E_PORT ?? "3300";
+const baseURL = "http://127.0.0.1:" + port;
 export default defineConfig({
   testDir: "e2e",
   workers: 1,
@@ -13,7 +14,7 @@ export default defineConfig({
     actionTimeout: 45000,
   },
   webServer: {
-    command: "npm run start",
+    command: "npx next start -p " + port,
     url: baseURL,
     reuseExistingServer: false,
   },

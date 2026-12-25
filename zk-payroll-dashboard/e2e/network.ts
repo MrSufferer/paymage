@@ -107,7 +107,7 @@ export class Ledger {
     await context.route("**/*", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      if (url.origin === "http://127.0.0.1:3300") {
+      if (url.origin === "http://127.0.0.1:" + (process.env.E2E_PORT ?? "3300")) {
         expect(url.searchParams.has("slip")).toBeFalsy();
         expect(JSON.stringify(request.headers()).includes("eyJsZWF2ZXMi")).toBe(
           false,
