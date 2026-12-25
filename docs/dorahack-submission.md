@@ -16,9 +16,19 @@ A team may want anyone to check its payroll spending while keeping the salary li
 
 An employee sends a pay code to the employer. The employer enters salaries and a schedule. PayMage turns each payment into one or more notes, shuffles them and proves that their amounts add up to the funded total.
 
-Each employee gets a private link. Their browser checks the payslip against the funded run and uses their secret to prove they can spend a note. The employee can choose a fresh test address for signing and receiving on Stellar. A USDC recipient can also choose Base Sepolia.
+Each employee gets a private link. Their browser checks the payslip against the funded run and uses their secret to prove they can spend a note. The employee can claim without a wallet, or sign with a fresh test address or their own wallet. A USDC recipient can also choose Base Sepolia.
 
 An employee can also prove income. From a private payslip they create a link that shows a landlord or bank what one run allocated to them. The `/verify` page checks it against Stellar without a wallet or a transaction.
+
+## Claim without a wallet
+
+The payslip offers this by default when the server has a relayer key. The browser makes the proof and sends the claim to the PayMage server, which simulates it and passes it to OpenZeppelin Channels. The relayer pays the fee and submits it, so the employee needs no Stellar wallet or XLM.
+
+It is safe because `claim()` needs no signature and the proof is bound to the contract, run and payout. The server or relayer can drop a claim but cannot redirect it. Secrets and salts stay in the browser.
+
+The server and OpenZeppelin see the request, and the amount and destination remain public. OpenZeppelin caps fees per API key over a 24-hour window, and the app switches to wallet signing when the relayer is unavailable. The server's request limit is counted per instance.
+
+**Claim all ready** claims every ready note one by one, each with its own proof and transaction. Sending them to one address lets observers link them.
 
 ## Income proof
 
@@ -32,7 +42,7 @@ It proves an allocation, not identity, employment or receipt. Anyone can fund a 
 
 The employer signs one funding transaction on Stellar Testnet. A Soroban contract verifies the funding proof and holds the tokens or supplies XLM to Blend. The dashboard adds 0.0001 XLM to Blend deposits to cover rounding.
 
-For each claim, Soroban checks the proof, unlock time and expiry. It records a single-use marker called a nullifier. It then transfers tokens on Stellar or calls Circle’s TokenMessengerMinter to burn USDC for a Base Sepolia recipient through CCTP. After expiry, anyone can trigger the return of remaining funds to the employer.
+A claim reaches the contract through OpenZeppelin Channels or a signed transaction. For each one, Soroban checks the proof, unlock time and expiry. It records a single-use marker called a nullifier. It then transfers tokens on Stellar or calls Circle’s TokenMessengerMinter to burn USDC for a Base Sepolia recipient through CCTP. After expiry, anyone can trigger the return of remaining funds to the employer.
 
 ## What is innovative
 
@@ -52,7 +62,7 @@ Teams paying employees or contractors in XLM or USDC, especially when pay unlock
 
 ## Tech stack
 
-- Stellar Testnet, Soroban contracts in Rust, Varial (formerly Freighter) and the Stellar JavaScript SDK.
+- Stellar Testnet, Soroban contracts in Rust, Varial (formerly Freighter), OpenZeppelin Channels and the Stellar JavaScript SDK.
 - Circom circuits, Groth16 proofs over BN254 and Poseidon2 commitments. The fund circuit has 53,949 constraints. The claim circuit has 4,334.
 - Next.js, React and TypeScript. A Web Worker runs the Rust prover as WebAssembly and verifies proofs locally. In Chrome on one Mac, funding took about 11 seconds to prove and claiming took about 1.2–1.4 seconds.
 - Circle CCTP for USDC transfers to Base Sepolia and Blend for optional XLM yield.
@@ -64,6 +74,7 @@ PayMage uses Nethermind’s Stellar privacy-pools reference implementation and H
 - [Demo](https://paymage-stellar.vercel.app)
 - [Source code](https://github.com/MrSufferer/paymage)
 - [Changes since the last commit before the event](https://github.com/MrSufferer/paymage/compare/24d460f8befaa5a3d0ec863599fda738f6cf591f...main)
+- [Relayed XLM claim](https://stellar.expert/explorer/testnet/tx/8306fe0724b9d4147c5ed4f5c6b53f7d88ac736afc3747e9f809ec1e5c06657b) · [Relayed USDC claim via CCTP](https://stellar.expert/explorer/testnet/tx/b161d08073db1fd10b9a07e887993427f1f3389caa5304d8035e19f6b227efb8): a relayer channel account is the source and a relayer account pays the fee
 - [Payroll contract on Stellar Expert](https://stellar.expert/explorer/testnet/contract/CAXIDK7KL2E3U3K4XTZPKX5EIST7BJ64QHOKG77OYTBDPH3UGQXAK6YZ)
 - [Browser XLM funding with Blend](https://stellar.expert/explorer/testnet/tx/55ffb824c9151e2233f7675c8cd0805f24c6816cb542967177f6e4af9803b4c0) · [XLM claim](https://stellar.expert/explorer/testnet/tx/20c74d167bf34c41adbc8c9bf619de307fa3084dbe0e99bd542c7020cfdacc92)
 - [Browser USDC funding](https://stellar.expert/explorer/testnet/tx/b9ca996177951eec9e1bc8b1a18f7f042ae405e78a3a4566410ea4c3b3d6fb07) · [CCTP claim and burn](https://stellar.expert/explorer/testnet/tx/b75ed50ac09133e3d3fe8c1455cadd08d1322929e6d1dd7a0cda2ba3206c7318)
@@ -75,7 +86,7 @@ In the Freighter USDC run, Circle attested the burn. MetaMask then submitted the
 
 - Testnet only. The contracts are unaudited. The proving keys come from a development setup without a multi-party ceremony.
 - A run fits 32 notes. Multiple tranches and split amounts use extra slots.
-- The employer knows every salary. The employer address, total, claim amounts, destinations and signing wallets are public. A recognizable amount or address can identify someone.
+- The employer knows every salary. The employer address, total, claim amounts and destinations are public, and so is the signing wallet when the employee signs. A recognizable amount or address can identify someone.
 - Anyone with the employee backup and payslip can claim. The browser stores test wallet keys locally.
 - Blend losses can reduce what employees can claim. Testnet RPC retains about seven days of events, so older claims disappear from the app’s list while totals remain.
 

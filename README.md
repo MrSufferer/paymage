@@ -1,6 +1,6 @@
 # PayMage
 
-PayMage lets teams pay employees and contractors in XLM or Circle USDC on Stellar Testnet. The employer funds one total. Each employee gets a private payslip and chooses where to claim each payment.
+PayMage lets teams pay employees and contractors in XLM or Circle USDC on Stellar Testnet. The employer funds one total. Each employee gets a private payslip and chooses where to claim each payment, with or without a Stellar wallet.
 
 [Try the demo](https://paymage-stellar.vercel.app) · [Live transactions](#live-transactions) · [Submission](docs/dorahack-submission.md) · [Recording script](docs/demo-video-script.md)
 
@@ -19,17 +19,18 @@ PayMage existed before Full Orbit. The last commit from before the event is [`24
 | Team CSV paste, schedule review, claim receipts, walkthrough and guide | [`425350e`](https://github.com/MrSufferer/paymage/commit/425350e), [`a52acde`](https://github.com/MrSufferer/paymage/commit/a52acde), [`57fe2a2`](https://github.com/MrSufferer/paymage/commit/57fe2a2) |
 | Next.js 16, React 19 and Stellar SDK 17 | [`9405cf4`](https://github.com/MrSufferer/paymage/commit/9405cf4) |
 | Browser tests with real proofs against a mocked network, and Rust tests against the real verifiers | [`429964a`](https://github.com/MrSufferer/paymage/commit/429964a), [`4a0b755`](https://github.com/MrSufferer/paymage/commit/4a0b755) |
-| [Income proof](#income-proof) links and the `/verify` page | [lib/income.ts](zk-payroll-dashboard/lib/income.ts), [app/verify](zk-payroll-dashboard/app/verify/page.tsx) |
+| [Income proof](#income-proof) links and the `/verify` page | [`bfa74d7`](https://github.com/MrSufferer/paymage/commit/bfa74d7) |
+| [Claim without a wallet](#claim-without-a-wallet) through OpenZeppelin Channels, and **Claim all ready** | [`bbc1e0f`](https://github.com/MrSufferer/paymage/commit/bbc1e0f), [`d94860f`](https://github.com/MrSufferer/paymage/commit/d94860f) |
 
 ## What can someone learn from the ledger?
 
 | Public on Stellar | Kept off the ledger |
 | --- | --- |
 | Employer address, token, payroll total, amount funded, expiry and Blend setting | Employee names, headcount and the employer’s salary list |
-| Each claim amount, unlock time, destination and signing wallet | Which employee claimed, which note they spent and which claims make up one salary |
+| Each claim amount, unlock time and destination, plus the signing wallet if the employee signs | Which employee claimed, which note they spent and which claims make up one salary |
 | Run ID, commitment tree root, proofs, spent markers and claimed total | Employee secret, backup, pay code and private payslip link |
 
-The employer knows every salary. A distinctive amount, a known address or a reused signing wallet can identify someone. A single claim can equal a whole salary.
+The employer knows every salary. A distinctive amount, a known address or a reused signing wallet can identify someone. A single claim can equal a whole salary. A [claim without a wallet](#claim-without-a-wallet) shows the relayer’s accounts instead of an employee wallet.
 
 ## Try it in two minutes
 
@@ -39,8 +40,8 @@ Use one browser for both roles. The test wallet gets test XLM from Friendbot. Yo
 2. Enter `Alex` under **Name** and `10` under **Salary**. Keep **Token** set to XLM. Click **Continue to schedule**. Set **Unlock tranches** to `2`, **Interval** to `5` and **Unit** to **Minutes**.
 3. Check **Earn yield with Blend while locked**. Click **Review payroll** and check the 10 XLM payroll and the 0.0001 XLM buffer. Click **Prove and fund**, then **Sign transaction**. The wallet pays 10.0001 XLM plus network fees.
 4. Click **Open my payslip**. Look for a 5 XLM note marked **Ready** and another marked **Locked** with a countdown.
-5. Choose **Use a fresh test address**. Click **Claim** beside the ready note, then **Sign transaction**. Wait for **Claimed**.
-6. Follow the **Run #** link. Check the 10 XLM total, 5 XLM claimed and the fresh destination. **Claim transaction** opens Stellar Expert.
+5. Choose **Use a new address**, then click **Claim** beside the ready note. Wait for **Claimed**. No signature is needed. If the server has no relayer key, choose **Use a fresh test address**, click **Claim**, then **Sign transaction**.
+6. Follow the **Run #** link. Check the 10 XLM total, 5 XLM claimed and the new destination. **Claim transaction** opens Stellar Expert.
 
 For a team, each employee opens **Get paid**, selects **Back up**, then uses **Copy pay code** to send the code to the employer. The employer enters each person’s details, or adds several rows with **Paste team**, and uses **Copy link** to send each payslip privately.
 
@@ -54,6 +55,7 @@ For a team, each employee opens **Get paid**, selects **Back up**, then uses **C
 sequenceDiagram
     participant E as Employee browser
     participant P as Employer browser
+    participant R as PayMage server and OpenZeppelin relayer
     participant S as Soroban payroll
     E->>P: Pay code
     P->>S: Query run ID with employer and notes root
@@ -61,7 +63,12 @@ sequenceDiagram
     P->>P: Save payslip links before signing
     P->>S: Fund with total, root and proof
     P-->>E: Private payslip link
-    E->>S: Claim with proof, nullifier and payout
+    alt Claim without a wallet
+        E->>R: Proof, nullifier, amount, unlock time and payout
+        R->>S: Claim, relayer pays the fee
+    else Claim with a wallet
+        E->>S: Signed claim with the same values
+    end
     S->>S: Verify proof and mark note spent
     alt Stellar payout
         S->>Stellar: Transfer to the chosen address
@@ -77,6 +84,26 @@ sequenceDiagram
 **Claiming.** The payslip carries note data and tree leaves in the URL fragment. The employee proves knowledge of the secret for a note in the funded tree. A nullifier is a public marker derived from that secret and the note commitment. The contract rejects a second use in the same run. It also checks the unlock time and expiry. A hash of the contract, run ID and payout binds the proof to the chosen destination.
 
 A Web Worker generates and checks each Groth16 proof locally. Soroban verifies it on chain. On one Mac in Chrome, funding took about 11 seconds to prove and a claim took about 1.2–1.4 seconds.
+
+## Claim without a wallet
+
+A new employee may have no Stellar wallet and no XLM for fees. When the server has a relayer key, the payslip offers this route by default.
+
+1. Open your private payslip and enter where the money should go.
+2. Click **Claim** beside a ready note. The browser makes the proof and sends it, with the run, nullifier, amount, unlock time and destination, to the PayMage server. Your secret and the note's salt stay in the browser.
+3. The server simulates the claim, then hands it to [OpenZeppelin Channels](https://docs.openzeppelin.com/relayer/guides/stellar-channels-guide), which pays the fee and submits it.
+
+**Claim all ready** appears when two or more notes are ready. It claims them one by one, largest first, with a separate proof and transaction for each, and stops at the first error. When you sign with a wallet, you approve each one.
+
+**Why the server cannot take the money.** `claim()` needs no signature. The proof is bound to the contract, run and payout, so a changed destination fails verification. The server or relayer can drop a claim but cannot redirect it. The server accepts only the claim arguments and picks the contract and function itself. See [the route](zk-payroll-dashboard/app/api/relay/route.ts).
+
+**Limits**
+
+- The PayMage server and OpenZeppelin see the claim request. Our code does not log its contents.
+- The amount and destination stay public on Stellar. Claiming several notes together to one address lets observers link them.
+- OpenZeppelin caps fees per API key and resets the cap [24 hours after the key's first transaction](https://docs.openzeppelin.com/relayer/guides/stellar-channels-guide), so all users of one deployment share it. When the relayer is unavailable, the app switches to signing with a wallet.
+- The server allows 40 relay requests a minute per client address. Each server instance counts on its own.
+- You still need somewhere to receive the money. Circle USDC on Stellar needs an account with a trustline.
 
 ## Income proof
 
@@ -135,6 +162,8 @@ PayMage makes a different trade. Claim amounts and destinations are public. The 
 
 A [second employer funded another run in ledger 6397329](https://stellar.expert/explorer/testnet/tx/f771c49cd8a6a2af21a887855d6657a2bb7df557e44c4c891d21008293aa0a16).
 
+Two claims went through the relayer, with no employee signature. On Stellar, the source of each is a relayer channel account and a relayer fund account pays the fee: [1 XLM claim](https://stellar.expert/explorer/testnet/tx/8306fe0724b9d4147c5ed4f5c6b53f7d88ac736afc3747e9f809ec1e5c06657b) and [1 USDC claim via CCTP](https://stellar.expert/explorer/testnet/tx/b161d08073db1fd10b9a07e887993427f1f3389caa5304d8035e19f6b227efb8), sent to the test address `0x…dEaD`.
+
 In the Freighter USDC run, Circle attested the burn. MetaMask then submitted the [receipt on Base Sepolia](https://sepolia.basescan.org/tx/0x01c3172692e7da9646357986c978c14566cdec2b163564cbb91953e17188e6f5), and 1 USDC reached the address chosen on the payslip.
 
 ## Repository layout
@@ -156,7 +185,7 @@ PayMage is built on top of other people's code. The split below comes from compa
 
 **From Nethermind's [stellar-private-transactions](https://github.com/NethermindEth/stellar-private-transactions)**
 
-In our first commit, 274 of the 307 files outside the dashboard are byte-identical to that repository at `6d9e975` (24 June 2026). Their code covers [app](app/) (their privacy pool web app and core crates), [circuits](circuits/) and [contracts](contracts/) apart from the payroll parts above, [circuit-keys](circuit-keys/), [poseidon2](poseidon2/), [tools](tools/), [vendor](vendor/), [scripts](scripts/), `docs/src`, [deployments](deployments/), the pool tests in [e2e-tests](e2e-tests/), the CI workflows and the root build, license, security and ownership files. Some of these files have changed since.
+In our first commit, 274 of the 307 files outside the dashboard are byte-identical to that repository at `6d9e975` (24 June 2026). Their code covers [app](app/) (their privacy pool web app and core crates), [circuits](circuits/) and [contracts](contracts/) apart from the payroll parts above, [circuit-keys](circuit-keys/), [poseidon2](poseidon2/), [tools](tools/), [vendor](vendor/), [scripts](scripts/), `docs/src`, [deployments](deployments/), the pool tests in [e2e-tests](e2e-tests/), the CI workflows and the root build, license and ownership files. Some of these files have changed since.
 
 PayMage's payroll flow relies on their Groth16 [verifier contract](contracts/circom-groth16-verifier/), [contract types](contracts/types/), [core prover crates](app/crates/core/), Merkle and Poseidon2 circuit templates and [poseidon2](poseidon2/).
 
@@ -175,7 +204,17 @@ npm ci
 npm run dev
 ```
 
-Open [localhost on port 3300](http://localhost:3300). Stop the dev server before running the checks in the same directory. The browser tests use installed Chrome. Playwright starts the production build, intercepts external requests and runs real proofs.
+Open [localhost on port 3300](http://localhost:3300).
+
+To claim without a wallet locally, get a testnet key at `https://channels.openzeppelin.com/testnet/gen` and put it in `zk-payroll-dashboard/.env.local`:
+
+```sh
+RELAYER_API_KEY=your-testnet-key
+```
+
+The key is optional and read only by the server. Keep it out of Git and never give it a `NEXT_PUBLIC_` name. Restart the server after adding it. Without it, claims are signed with a wallet.
+
+Stop the dev server before running the checks in the same directory. The browser tests use installed Chrome. Playwright starts the production build, intercepts external requests and runs real proofs.
 
 ```sh
 npm run typecheck
@@ -197,6 +236,8 @@ cargo test --locked -p payroll
 ## Deploy
 
 For a production dashboard, run `npm run build` and then `npm run start` in the dashboard directory. The [configuration](zk-payroll-dashboard/lib/config.ts) sets the contract and the home page’s run ID.
+
+To offer claims without a wallet, set `RELAYER_API_KEY` in the server environment.
 
 To deploy a separate **testnet** contract, use Stellar CLI 27.0.0 or later and a funded testnet identity. Replace `payroll-admin` with that identity’s name. Run the [deployment script](deployments/scripts/deploy-payroll.sh) from the repository root to reuse the verifier pair above.
 
