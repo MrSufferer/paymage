@@ -982,8 +982,8 @@ test("without the extension Varial reports it is missing and the test wallet sta
   await ledger.intercept(page.context());
   await page.goto("/pay");
   await page.getByRole("button", { name: "Varial (Freighter)" }).click();
-  await expect(page.locator("main [role=alert]")).toContainText(
-    "Varial (formerly Freighter) is not installed",
+  await expect(page.locator("main [role=alert]")).toHaveText(
+    "Varial (formerly Freighter) is not installed. Install it or use a test wallet.",
     { timeout: 10000 },
   );
   await page.getByRole("button", { name: "Use a test wallet" }).click();
@@ -1021,4 +1021,112 @@ test("the test wallet reconnects after a reload until disconnected, without aski
       sessionStorage.getItem("asked-extension"),
     ]),
   ).toEqual([null, null]);
+});
+
+test("an employee with no wallet claims through the relayer, one note and then all", async ({
+  page,
+  browser,
+}) => {
+  const ledger = new Ledger();
+  ledger.relay = [];
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  await ledger.intercept(context);
+  const employee = await context.newPage();
+  await employee.goto("/me");
+  const code = await employee.locator(".paycode").innerText();
+
+  await ledger.intercept(page.context());
+  await page.goto("/pay");
+  await page.getByRole("button", { name: "Use a test wallet" }).click();
+  await expect(page.locator(".wallet button")).toHaveCount(1);
+  await page.getByLabel("Name", { exact: true }).fill("Alex");
+  await page.getByLabel("Pay code", { exact: true }).fill(code);
+  // 10 + 5 + 1 + 1 + 1: five notes.
+  await page.getByLabel("Salary").fill("18");
+  await schedule(page);
+  await review(page);
+  await sign(page, "Prove and fund");
+  const link = page.getByRole("link", { name: "Open payslip" });
+  await employee.goto((await link.getAttribute("href"))!);
+
+  await expect(employee.getByText(/Claim without a wallet\./)).toBeVisible();
+  await expect(
+    employee.getByRole("button", { name: "Use a fresh test address" }),
+  ).toHaveCount(0);
+  await expect(employee.getByText(/observers link them/)).toBeVisible();
+  const destination = Keypair.random().publicKey();
+  ledger.funded.add(destination);
+  const input = employee.getByLabel("Stellar address");
+  await input.fill(destination);
+  const claim = employee.getByRole("button", { name: "Claim", exact: true });
+  const all = employee.getByRole("button", { name: /Claim all ready/ });
+  const alert = employee.locator("main [role=alert]");
+  const claimed = employee.getByText("Claimed", { exact: true });
+  await expect(claim).toHaveCount(5);
+  await capture(employee, "relay");
+
+  // The relayer fails before sending: fall back to the wallet route.
+  ledger.relay.push("unavailable");
+  await claim.first().click();
+  await expect(alert).toContainText("isn't available right now");
+  await expect(
+    employee.getByRole("button", { name: "Use a fresh test address" }),
+  ).toBeVisible();
+  await employee
+    .getByRole("button", { name: "Claim without a wallet" })
+    .click();
+  await claim.first().click();
+  await expect(claimed).toHaveCount(1);
+  await expect(claim).toHaveCount(4);
+
+  // The second of the batch is paid but the answer is lost: stop and check.
+  ledger.relay.push(undefined, "lost");
+  await input.fill(destination);
+  await all.click();
+  await expect(alert).toContainText("1 of 4 notes claimed.");
+  await expect(alert).toContainText("couldn't confirm");
+  for (const button of await claim.all()) await expect(button).toBeDisabled();
+  expect(ledger.relayed).toHaveLength(3);
+  await employee.getByRole("button", { name: "Refresh notes" }).click();
+  await expect(claimed).toHaveCount(3);
+
+  await employee
+    .getByRole("button", { name: "Claim without a wallet" })
+    .click();
+  await input.fill(destination);
+  await all.click();
+  await expect(claimed).toHaveCount(5);
+  await expect(employee.getByText("All notes claimed")).toBeVisible();
+  expect(ledger.relayed.map((c) => c.destination)).toEqual(
+    Array(5).fill(destination),
+  );
+  expect(ledger.signers).toEqual([]);
+  expect(
+    await employee.evaluate(() => localStorage.getItem("paymage:test-wallet")),
+  ).toBeNull();
+  await context.close();
+});
+
+test("without a relayer key the claim falls back to a wallet", async ({
+  page,
+}) => {
+  // The server under test itself, not a mock: it must hold no key.
+  const status = await page.request.get("/api/relay");
+  expect(await status.json()).toEqual({ available: false });
+  const post = await page.request.post("/api/relay", { data: {} });
+  expect(post.status()).toBe(503);
+  expect(post.headers()["content-security-policy"]).toContain(
+    "default-src 'self'",
+  );
+
+  const ledger = new Ledger();
+  await start(page, ledger);
+  await schedule(page);
+  await review(page);
+  await sign(page, "Prove and fund");
+  await page.getByText("Open payslip").click();
+  await expect(
+    page.getByRole("button", { name: "Use a fresh test address" }),
+  ).toBeEnabled();
+  await expect(page.getByText(/without a wallet/)).toHaveCount(0);
 });

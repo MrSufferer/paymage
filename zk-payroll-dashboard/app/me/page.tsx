@@ -14,13 +14,17 @@ import { Mark } from "@/components/mark";
 import { Burn } from "@/components/burn";
 import { IncomeProof } from "@/components/income-proof";
 import { contract } from "@/lib/config";
-import { ensureTrustline, freshWallet, type Wallet } from "@/lib/wallet";
+import {
+  checkDestination,
+  ensureTrustline,
+  freshWallet,
+  type Wallet,
+} from "@/lib/wallet";
 import {
   runHistory,
   getRun,
-  i128,
+  claimArgs,
   payout,
-  proofVal,
   read,
   submit,
   u64,
@@ -28,6 +32,7 @@ import {
   type Claim,
   type Run,
 } from "@/lib/chain";
+import { RelayError, relayAvailable, relayClaim } from "@/lib/relay";
 import {
   display,
   hashes,
@@ -269,7 +274,7 @@ export default function Me() {
                 <h2>Private payslip</h2>
                 <p>
                   Open the payslip link from your employer in this browser to
-                  see your notes. You can choose a wallet when you claim.
+                  see your notes and claim them.
                 </p>
               </>
             )}
@@ -345,6 +350,12 @@ function Payslip({
   const [receipts, setReceipts] = useState<Record<number, string>>({});
   const [uncertain, setUncertain] = useState<Checked>();
   const status = useRef<HTMLDivElement>(null);
+  const [relay, setRelay] = useState<boolean>();
+  const [manual, setManual] = useState(false);
+  const relaying = !!relay && !manual;
+  useEffect(() => {
+    relayAvailable().then(setRelay);
+  }, []);
   async function createFresh() {
     setBusy("Funding a fresh test address with Friendbot…");
     setError("");
@@ -364,70 +375,96 @@ function Payslip({
     }
   }
 
-  async function claim(i: number) {
-    const signer = fresh ?? wallet;
-    if (!signer) {
+  // Claims the notes one at a time and stops at the first error.
+  async function claim(indexes: number[]) {
+    // A relayed claim has no signer: the contract needs none.
+    const signer = relaying ? undefined : (fresh ?? wallet);
+    if (!relaying && !signer) {
       setError("Use a fresh test address or choose a wallet above.");
       status.current?.focus();
       return;
     }
-    let signed = false;
-    const note = slip.notes[i];
-    setClaimAmount(display(note.amount) + " " + run.token);
-    const nullifier = nullifiers[i];
-    const id = u64(slip.run);
+    let sent = false; // the current claim may be on the network
+    let claimed = 0;
     setError("");
-    setBusy("Checking destination…");
     try {
-      const recipient = payout(base, destination.trim());
-      if (fresh && !base && run.token === "USDC") await ensureTrustline(fresh);
-      const payoutHash = await read("payout_hash", id, recipient);
-      const path = (await hashes()).tree(slip.leaves, note.index);
-      setBusy("proof");
-      const proof = await prove("Claim", {
-        ...path,
-        amount: note.amount,
-        unlockAt: note.unlockAt,
-        salt: note.salt,
-        secret,
-        nullifier,
-        payoutHash,
-      });
-      setBusy("prepare");
-      const { hash } = await submit(
-        signer,
-        "claim",
-        [
-          id,
-          proofVal(proof),
-          u256(nullifier),
-          i128(note.amount),
-          u64(note.unlockAt),
-          recipient,
-        ],
-        "Claim " +
-          display(note.amount) +
-          " " +
-          run.token +
-          " from run #" +
-          slip.run +
-          " to " +
-          (base ? "Base Sepolia via CCTP" : "Stellar Testnet") +
-          "\n" +
-          destination.trim(),
-        () => setBusy("signature"),
-        undefined,
-        () => {
-          signed = true;
-          setBusy("ledger");
-        },
-      );
-      setReceipts((previous) => ({ ...previous, [i]: hash }));
-      if (base)
-        localStorage.setItem(
-          "burn:" + contract + ":" + slip.run + ":" + nullifier,
-          hash,
+      const to = destination.trim();
+      for (const i of indexes) {
+        const note = slip.notes[i];
+        const nullifier = nullifiers[i];
+        sent = false;
+        setClaimAmount(
+          (indexes.length > 1
+            ? "Note " + (claimed + 1) + " of " + indexes.length + " · "
+            : "") +
+            display(note.amount) +
+            " " +
+            run.token,
         );
+        setBusy("Checking destination…");
+        const recipient = payout(base, to);
+        if (fresh && !base && run.token === "USDC")
+          await ensureTrustline(fresh);
+        if (!base) await checkDestination(to, run.token, note.amount);
+        const payoutHash = await read("payout_hash", u64(slip.run), recipient);
+        const path = (await hashes()).tree(slip.leaves, note.index);
+        setBusy("proof");
+        const proof = await prove("Claim", {
+          ...path,
+          amount: note.amount,
+          unlockAt: note.unlockAt,
+          salt: note.salt,
+          secret,
+          nullifier,
+          payoutHash,
+        });
+        const request = {
+          run: slip.run,
+          proof,
+          nullifier,
+          amount: note.amount,
+          unlockAt: note.unlockAt,
+          payout: { base, destination: to },
+        };
+        const saveBurn = (hash: string) => {
+          if (base)
+            localStorage.setItem(
+              "burn:" + contract + ":" + slip.run + ":" + nullifier,
+              hash,
+            );
+        };
+        let hash: string;
+        if (!signer) {
+          setBusy("ledger");
+          hash = await relayClaim(request, saveBurn);
+        } else {
+          setBusy("prepare");
+          ({ hash } = await submit(
+            signer,
+            "claim",
+            claimArgs(request),
+            "Claim " +
+              display(note.amount) +
+              " " +
+              run.token +
+              " from run #" +
+              slip.run +
+              " to " +
+              (base ? "Base Sepolia via CCTP" : "Stellar Testnet") +
+              "\n" +
+              to,
+            () => setBusy("signature"),
+            undefined,
+            () => {
+              sent = true;
+              setBusy("ledger");
+            },
+          ));
+          saveBurn(hash);
+        }
+        setReceipts((previous) => ({ ...previous, [i]: hash }));
+        claimed++;
+      }
       if (fresh) {
         setFresh(undefined);
         setDestination("");
@@ -435,12 +472,21 @@ function Payslip({
       refresh();
       reload();
     } catch (e) {
-      if (signed) setUncertain(info);
+      const failure = e instanceof RelayError ? e.kind : undefined;
+      // Block further claims until a reload has read is_spent again.
+      if (failure ? failure === "unknown" : sent) setUncertain(info);
+      else if (claimed || failure === "refused") reload();
+      if (failure === "unavailable" || failure === "unknown") setManual(true);
       setError(
-        message(e) +
-          (signed
-            ? " Refresh notes before trying again."
-            : " Check the destination and try again."),
+        (claimed
+          ? claimed + " of " + indexes.length + " notes claimed. "
+          : "") +
+          message(e) +
+          (failure
+            ? ""
+            : sent
+              ? " Refresh notes before trying again."
+              : " Check the destination and try again."),
       );
     } finally {
       setBusy("");
@@ -473,7 +519,13 @@ function Payslip({
       );
   const next = remaining.find(({ note }) => note.unlockAt > current)?.note;
   const signer = fresh ?? wallet;
-  const blocked = !!busy || loading || uncertain === info;
+  const blocked =
+    !!busy || loading || uncertain === info || relay === undefined;
+  // Largest first: an XLM account that doesn't exist needs 1 XLM to start.
+  const ready = (expired ? [] : remaining)
+    .filter(({ note }) => note.unlockAt <= current)
+    .sort((a, b) => Number(b.note.amount - a.note.amount))
+    .map(({ i }) => i);
   const complete = spent.every(Boolean);
   return (
     <>
@@ -530,6 +582,29 @@ function Payslip({
           {available > 0n && (
             <fieldset disabled={blocked}>
               <h2>Where should we send your pay?</h2>
+              {relaying && (
+                <p>
+                  <b>Claim without a wallet.</b> No Stellar wallet or network
+                  fee needed. Our server and the OpenZeppelin relayer see the
+                  request but can’t change the destination. Your signing wallet
+                  doesn’t appear on the ledger. The amount and destination stay
+                  public.
+                </p>
+              )}
+              {relay && (
+                <div className="actions">
+                  <button
+                    onClick={() => {
+                      setManual(!manual);
+                      setFresh(undefined);
+                    }}
+                  >
+                    {relaying
+                      ? "Sign with a wallet instead"
+                      : "Claim without a wallet"}
+                  </button>
+                </div>
+              )}
               {run.token === "USDC" && (
                 <>
                   <label>
@@ -560,21 +635,24 @@ function Payslip({
                     </p>
                   ) : (
                     <p>
-                      The receiving account needs a Circle USDC trustline. A
-                      fresh address may ask you to sign for one.
+                      The receiving account needs a Circle USDC trustline.
+                      {!relaying &&
+                        " A fresh address may ask you to sign for one."}
                     </p>
                   )}
                 </>
               )}
-              <p>
-                A fresh test address reduces reuse. Friendbot funds it and this
-                browser stores its key.{" "}
-                {base
-                  ? "It signs on Stellar. Your Base address receives the USDC."
-                  : "It signs and receives this payment."}
-              </p>
+              {!relaying && (
+                <p>
+                  A fresh test address reduces reuse. Friendbot funds it and
+                  this browser stores its key.{" "}
+                  {base
+                    ? "It signs on Stellar. Your Base address receives the USDC."
+                    : "It signs and receives this payment."}
+                </p>
+              )}
               <div className="actions">
-                {!fresh ? (
+                {relaying ? null : !fresh ? (
                   <button
                     className={!destination && !base ? "primary" : undefined}
                     onClick={createFresh}
@@ -606,7 +684,7 @@ function Payslip({
                   onChange={(e) => setDestination(e.target.value)}
                 />
               </label>
-              {signer ? (
+              {relaying ? null : signer ? (
                 <p>
                   Signing with <code>{signer.address}</code>
                 </p>
@@ -616,8 +694,9 @@ function Payslip({
                 </p>
               )}
               <p className="privacy">
-                Claim amounts, destinations and signing wallets are public.
-                Timing and reused wallets can link claims.
+                {relaying
+                  ? "Claim amounts and destinations are public. Timing and reused addresses can link claims."
+                  : "Claim amounts, destinations and signing wallets are public. Timing and reused wallets can link claims."}
               </p>
             </fieldset>
           )}
@@ -627,8 +706,29 @@ function Payslip({
             {!available && next && !expired && (
               <p>Come back at the next unlock to claim.</p>
             )}
+            {ready.length > 1 && (
+              <>
+                <div className="actions">
+                  <button
+                    className={
+                      destination.trim() && (relaying || signer)
+                        ? "primary"
+                        : undefined
+                    }
+                    disabled={blocked}
+                    onClick={() => claim(ready)}
+                  >
+                    Claim all ready ({ready.length})
+                  </button>
+                </div>
+                <p className="privacy">
+                  Claiming several notes together to one address lets observers
+                  link them.
+                </p>
+              </>
+            )}
             <div ref={status} tabIndex={-1}>
-              <Progress busy={busy} amount={claimAmount} />
+              <Progress busy={busy} amount={claimAmount} relayed={relaying} />
               {error && <p role="alert">{error}</p>}
             </div>
             {history.failed && (
@@ -685,11 +785,13 @@ function Payslip({
                     {state === "Ready" && (
                       <button
                         className={
-                          destination.trim() && signer ? "primary" : undefined
+                          destination.trim() && (relaying || signer)
+                            ? "primary"
+                            : undefined
                         }
                         disabled={blocked}
                         aria-describedby={"amount-" + note.index}
-                        onClick={() => claim(i)}
+                        onClick={() => claim([i])}
                       >
                         Claim
                       </button>

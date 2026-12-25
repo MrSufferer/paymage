@@ -76,9 +76,10 @@ export function OffLedger() {
 export function Privacy() {
   return (
     <p className="privacy">
-      Claim amounts, destinations and signing wallets are public. The employer
-      knows every salary. A single claim can equal a whole salary. Timing, a
-      distinctive amount or a reused address can identify someone.
+      Claim amounts and destinations are public, and so is a wallet that signs a
+      claim. The employer knows every salary. A single claim can equal a whole
+      salary. Timing, a distinctive amount or a reused address can identify
+      someone.
     </p>
   );
 }

@@ -15,8 +15,8 @@ export default function Guide() {
           <ol>
             <li>
               Choose <b>Use a test wallet</b> for test XLM or connect{" "}
-              <b>Varial (Freighter)</b> on Stellar Testnet. For Circle USDC, open the
-              test wallet menu and choose <b>Swap XLM for USDC</b>.
+              <b>Varial (Freighter)</b> on Stellar Testnet. For Circle USDC,
+              open the test wallet menu and choose <b>Swap XLM for USDC</b>.
             </li>
             <li>
               Select <b>Token</b>. Enter each name, pay code and salary, or use{" "}
@@ -41,8 +41,9 @@ export default function Guide() {
             </li>
             <li>
               Check the fixed times, then choose <b>Sign transaction</b> or
-              approve in Varial (Freighter). Claims require confirmed funding. If signing
-              takes time, several payments may be ready when Stellar confirms.
+              approve in Varial (Freighter). Claims require confirmed funding.
+              If signing takes time, several payments may be ready when Stellar
+              confirms.
             </li>
             <li>
               Use <b>Copy link</b> to send each private payslip to its owner.
@@ -67,16 +68,19 @@ export default function Guide() {
               current code before replacing it.
             </li>
             <li>
-              For Stellar, choose <b>Use a fresh test address</b> or connect a
-              wallet and enter a destination. Stellar USDC accounts need a
-              trustline. For <Mark name="Base" /> Base, first select{" "}
-              <b>Base Sepolia via CCTP</b> under <b>Destination network</b>.
-              Enter the Base Sepolia address and choose a Stellar signer.
+              Enter a destination address. With <b>Claim without a wallet</b>,
+              that is all you need: our server and the OpenZeppelin relayer
+              submit the claim and pay the fee. Otherwise choose{" "}
+              <b>Use a fresh test address</b> or connect a wallet to sign.
+              Stellar USDC accounts need a trustline. For <Mark name="Base" />{" "}
+              Base, first select <b>Base Sepolia via CCTP</b> under{" "}
+              <b>Destination network</b>.
             </li>
             <li>
-              Choose <b>Claim</b> beside a ready note. Check the run, network
-              and destination before signing. Repeat for each note before
-              expiry. For Base, this burns USDC on Stellar.
+              Choose <b>Claim</b> beside a ready note, or <b>Claim all ready</b>
+              , before expiry. Check the destination first, and the run and
+              network when you sign. Each note is a separate claim. For Base,
+              this burns USDC on Stellar.
             </li>
             <li>
               Save the Stellar burn hash separately before switching devices.
@@ -90,9 +94,9 @@ export default function Guide() {
               ETH. Check the submitted transaction on BaseScan for confirmation.
             </li>
             <li>
-              Check the public receipt with the <b>Run #</b> link. Claim
-              amounts, destinations and signing wallets are public. A reused
-              wallet or distinctive amount may identify you.
+              Check the public receipt with the <b>Run #</b> link. Claim amounts
+              and destinations are public, and so is your wallet when you sign.
+              A reused address or distinctive amount may identify you.
             </li>
           </ol>
           <Link href="/me" className="button primary">
@@ -109,9 +113,9 @@ export default function Guide() {
         </p>
         <p>
           The Stellar RPC provider can group the spent checks your browser makes
-          when it opens a payslip. Anyone with the link can infer how many notes
-          the run contains. One person can have several notes, so that count may
-          differ from the number of people.
+          when it opens a payslip. The run page lists each claim’s amount and
+          destination. One person can have several notes, so the number of
+          claims may differ from the number of people.
         </p>
         <h2>If confirmation takes too long</h2>
         <p>
