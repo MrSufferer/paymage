@@ -18,6 +18,16 @@ An employee sends a pay code to the employer. The employer enters salaries and a
 
 Each employee gets a private link. Their browser checks the payslip against the funded run and uses their secret to prove they can spend a note. The employee can choose a fresh test address for signing and receiving on Stellar. A USDC recipient can also choose Base Sepolia.
 
+An employee can also prove income. From a private payslip they create a link that shows a landlord or bank what one run allocated to them. The `/verify` page checks it against Stellar without a wallet or a transaction.
+
+## Income proof
+
+Open a payslip, expand **Income proof**, read the disclosure warning, pick notes, enter who the link is for and an expiry date, then create the link and send it.
+
+It needed no new circuit or contract. The claim circuit takes a public `payoutHash`. A claim derives it from the destination; an income proof sets it to a domain-separated hash of the contract, run, recipient name, expiry and nonce. The check page takes the tree root from the chain and runs each proof through the deployed claim verifier in a read-only simulation. The payroll contract computes a different hash for claims, so these proofs cannot move funds.
+
+It proves an allocation, not identity, employment or receipt. Anyone can fund a run, so the reader must confirm the employer's address separately. The link reveals each note's nullifier, can be forwarded and cannot be revoked. Only the check page enforces the expiry, and the reader has to trust the site running it.
+
 ## How Stellar is used
 
 The employer signs one funding transaction on Stellar Testnet. A Soroban contract verifies the funding proof and holds the tokens or supplies XLM to Blend. The dashboard adds 0.0001 XLM to Blend deposits to cover rounding.
@@ -30,24 +40,30 @@ Confidential-token payroll hides amounts while showing recipients. PayMage publi
 
 The claim proof binds the payout to the contract, run and destination. A different wallet can submit that proof without gaining the ability to redirect the payment. The employer can also recover from an interrupted submission because the browser knows the run ID and saves the payslip links before signing.
 
+## Compared with other Stellar payroll projects
+
+Two projects built for the Stellar Hacks: Real-World ZK hackathon, as described on their own pages on 25 December 2026: [ZK-SDP](https://zk-sdp.pages.dev/) has the employer upload wallet addresses and salaries, deposit USDC and share claim links, using Noir and UltraHonk, and states there is no on-chain amount visibility. [Obscura](https://github.com/berkay1532/confidential-payroll-stellar) stores salaries as encrypted balances with visible employee addresses, settles a team with one batch proof and gives auditors viewing keys, also using Noir and UltraHonk.
+
+PayMage publishes claim amounts and destinations and leaves off the ledger which employee claimed. The employer takes a pay code instead of a wallet address. It uses Circom and Groth16, and the employee chooses who receives an income proof.
+
 ## Who it is for
 
 Teams paying employees or contractors in XLM or USDC, especially when pay unlocks in installments. The employer can share the public run for review and send each payslip privately.
 
 ## Tech stack
 
-- Stellar Testnet, Soroban contracts in Rust, Freighter and the Stellar JavaScript SDK.
+- Stellar Testnet, Soroban contracts in Rust, Varial (formerly Freighter) and the Stellar JavaScript SDK.
 - Circom circuits, Groth16 proofs over BN254 and Poseidon2 commitments. The fund circuit has 53,949 constraints. The claim circuit has 4,334.
 - Next.js, React and TypeScript. A Web Worker runs the Rust prover as WebAssembly and verifies proofs locally. In Chrome on one Mac, funding took about 11 seconds to prove and claiming took about 1.2–1.4 seconds.
 - Circle CCTP for USDC transfers to Base Sepolia and Blend for optional XLM yield.
 
-PayMage uses Nethermind’s Stellar privacy-pools reference implementation and Horizen Labs’ Poseidon2 implementation. [Nethermind](https://github.com/NethermindEth/stellar-private-transactions) · [Horizen Labs](https://github.com/HorizenLabs/poseidon2)
+PayMage uses Nethermind’s Stellar privacy-pools reference implementation and Horizen Labs’ Poseidon2 implementation. The dashboard folder started from the ZK Payroll template. [Nethermind](https://github.com/NethermindEth/stellar-private-transactions) · [Horizen Labs](https://github.com/HorizenLabs/poseidon2) · [ZK Payroll dashboard](https://github.com/zkpayroll/zk-payroll-dashboard)
 
 ## Links
 
 - [Demo](https://paymage-stellar.vercel.app)
 - [Source code](https://github.com/MrSufferer/paymage)
-- Demo video `VIDEO_URL`
+- [Changes since the last commit before the event](https://github.com/MrSufferer/paymage/compare/24d460f8befaa5a3d0ec863599fda738f6cf591f...main)
 - [Payroll contract on Stellar Expert](https://stellar.expert/explorer/testnet/contract/CAXIDK7KL2E3U3K4XTZPKX5EIST7BJ64QHOKG77OYTBDPH3UGQXAK6YZ)
 - [Browser XLM funding with Blend](https://stellar.expert/explorer/testnet/tx/55ffb824c9151e2233f7675c8cd0805f24c6816cb542967177f6e4af9803b4c0) · [XLM claim](https://stellar.expert/explorer/testnet/tx/20c74d167bf34c41adbc8c9bf619de307fa3084dbe0e99bd542c7020cfdacc92)
 - [Browser USDC funding](https://stellar.expert/explorer/testnet/tx/b9ca996177951eec9e1bc8b1a18f7f042ae405e78a3a4566410ea4c3b3d6fb07) · [CCTP claim and burn](https://stellar.expert/explorer/testnet/tx/b75ed50ac09133e3d3fe8c1455cadd08d1322929e6d1dd7a0cda2ba3206c7318)

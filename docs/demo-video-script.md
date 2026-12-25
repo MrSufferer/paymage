@@ -2,7 +2,7 @@
 
 ## Preparation checklist
 
-- [ ] Open the [demo](https://paymage-stellar.vercel.app) in Chrome. Confirm the home page shows **Pay a team**, **Get paid** and **View a live run**. For a local recording, follow the [dashboard instructions](../README.md#run-and-test).
+- [ ] Open the [demo](https://paymage-stellar.vercel.app) in Chrome. Confirm the home page shows **Pay a team**, **Get paid** and **View a live run**. For a local recording, follow the [dashboard instructions](../README.md#how-to-run).
 - [ ] Use a clean browser profile for the XLM run. Keep the employee and employer in that profile so **Add myself** and **Open my payslip** use the same secret.
 - [ ] Prepare a second profile for USDC. Select **Pay a team** and **Use a test wallet**. Open the wallet menu, enter `10` under **Test USDC**, choose **Swap XLM for USDC** and **Sign transaction**. Check the balance.
 - [ ] In the USDC profile, select **Add myself**, enter a sample name and a salary of `5`, and select **Circle USDC** under **Token**. Click **Continue to schedule** and keep one tranche. Click **Review payroll**. Choose **Prove and fund**, **Sign transaction**, then **Open my payslip**. Leave the 5 USDC note **Ready**.
