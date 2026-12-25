@@ -170,6 +170,7 @@ test("production headers allow the local prover and Freighter signing", async ({
           source: "FREIGHTER_EXTERNAL_MSG_RESPONSE",
           messagedId: data.messageId,
           publicKey,
+          isConnected: true,
           isAllowed: true,
           signerAddress: publicKey,
           signedTransaction,
@@ -204,11 +205,11 @@ test("production headers allow the local prover and Freighter signing", async ({
     }, passphrase);
   const alert = page.locator("main [role=alert]");
   await useNetwork(Networks.PUBLIC);
-  await page.getByRole("button", { name: "Freighter" }).click();
+  await page.getByRole("button", { name: "Varial (Freighter)" }).click();
   await expect(alert).toContainText("Switch it to Test Net");
   await expect(page.locator(".wallet button")).toHaveCount(2);
   await useNetwork(Networks.TESTNET);
-  await page.getByRole("button", { name: "Freighter" }).click();
+  await page.getByRole("button", { name: "Varial (Freighter)" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
   await page.getByText("Add myself").click();
   await page.getByLabel("Name", { exact: true }).fill("Sam");
@@ -320,9 +321,8 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
   await source.close();
   await other.close();
   await link.click();
-  await expect(
-    page.getByRole("button", { name: "Use a test wallet" }),
-  ).toBeVisible();
+  // The test wallet reconnects on this full page load.
+  await expect(page.locator(".wallet button")).toHaveCount(1);
   await expect(page.getByText(/Locked ·/)).toBeVisible();
   await expect(page.getByText("Ready", { exact: true })).toBeVisible();
   await expect(page.locator(".slip-summary")).toContainText("5 XLM");
@@ -386,7 +386,6 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
   await expect(late.getByText(/Unlocks at or after expiry/)).toBeVisible();
   await late.close();
   await page.getByText("Refresh run").click();
-  await page.getByRole("button", { name: "Use a test wallet" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
   await capture(page, "expired");
   await sign(page, "Reclaim for employer", [
@@ -462,7 +461,6 @@ test("rejected signature, retry and unknown funding result recovered on reload",
   expect(ledger.transactions.size).toBe(1);
   expect(ledger.reads).toBe(2);
   await page.getByText("Open payslip").click();
-  await page.getByRole("button", { name: "Use a test wallet" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
   await expect(page.getByText("Ready", { exact: true })).toBeVisible();
 });
@@ -585,7 +583,6 @@ test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback
   await review(page);
   await sign(page, "Prove and fund");
   await page.getByText("Open payslip").click();
-  await page.getByRole("button", { name: "Use a test wallet" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
   await sign(page, "Use a fresh test address");
   await expect(page.getByText("Copy secret")).toBeVisible();
@@ -872,4 +869,52 @@ test("mobile stepper previews CSV errors, individual split notes and strict expi
     "Lee, Sam",
   );
   expect(ledger.transactions.size).toBe(0);
+});
+
+test("without the extension Varial reports it is missing and the test wallet stays usable", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await ledger.intercept(page.context());
+  await page.goto("/pay");
+  await page.getByRole("button", { name: "Varial (Freighter)" }).click();
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "Varial (formerly Freighter) is not installed",
+    { timeout: 10000 },
+  );
+  await page.getByRole("button", { name: "Use a test wallet" }).click();
+  await expect(page.locator(".wallet button")).toHaveCount(1);
+});
+
+test("the test wallet reconnects after a reload until disconnected, without asking the extension", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await ledger.intercept(page.context());
+  await page.addInitScript(() => {
+    window.addEventListener("message", ({ data }) => {
+      if (data?.source === "FREIGHTER_EXTERNAL_MSG_REQUEST")
+        sessionStorage.setItem("asked-extension", "1");
+    });
+  });
+  await page.goto("/pay");
+  await page.getByRole("button", { name: "Use a test wallet" }).click();
+  const menu = page.locator(".wallet button");
+  await expect(menu).toHaveCount(1);
+  const address = await menu.innerText();
+  await page.reload();
+  await expect(menu).toHaveText(address);
+  await menu.click();
+  await page.getByRole("button", { name: "Disconnect" }).click();
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Use a test wallet" }),
+  ).toBeEnabled();
+  await expect(menu).toHaveCount(2);
+  expect(
+    await page.evaluate(() => [
+      localStorage.getItem("paymage:test-connected"),
+      sessionStorage.getItem("asked-extension"),
+    ]),
+  ).toEqual([null, null]);
 });

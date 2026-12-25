@@ -15,7 +15,7 @@ export default function Guide() {
           <ol>
             <li>
               Choose <b>Use a test wallet</b> for test XLM or connect{" "}
-              <b>Freighter</b> on Stellar Testnet. For Circle USDC, open the
+              <b>Varial (Freighter)</b> on Stellar Testnet. For Circle USDC, open the
               test wallet menu and choose <b>Swap XLM for USDC</b>.
             </li>
             <li>
@@ -41,7 +41,7 @@ export default function Guide() {
             </li>
             <li>
               Check the fixed times, then choose <b>Sign transaction</b> or
-              approve in Freighter. Claims require confirmed funding. If signing
+              approve in Varial (Freighter). Claims require confirmed funding. If signing
               takes time, several payments may be ready when Stellar confirms.
             </li>
             <li>

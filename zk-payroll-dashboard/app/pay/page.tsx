@@ -223,7 +223,7 @@ export default function Pay() {
     setError("");
     setRetry(undefined);
     if (!wallet)
-      return setError("Choose Freighter or use a test wallet first.");
+      return setError("Choose Varial (Freighter) or use a test wallet first.");
     if (!plan.parts || scheduleError)
       return setError(plan.error || scheduleError);
     try {

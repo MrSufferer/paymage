@@ -21,6 +21,8 @@ import {
 } from "@/lib/wallet";
 import { now, parseAmount } from "@/lib/payroll";
 
+const reconnectKey = "paymage:test-connected";
+
 type Session = { wallet?: Wallet; refresh: () => void; approve: Approve };
 const Context = createContext<Session>({
   refresh: () => {},
@@ -136,8 +138,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
   function choose(test: boolean) {
     act("Connecting…", async () => {
       setWallet(await connect(test, approve));
+      if (test) localStorage.setItem(reconnectKey, "1");
     });
   }
+  // Test wallet only: reconnecting an extension could open its popup.
+  useEffect(() => {
+    if (!localStorage.getItem(reconnectKey)) return;
+    const timer = setTimeout(choose, 0, true);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per page load
+  }, []);
   return (
     <Context.Provider value={{ wallet, refresh, approve }}>
       <dialog
@@ -218,7 +228,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     disabled={!interactive || !!busy}
                     onClick={() => choose(false)}
                   >
-                    Freighter
+                    Varial (Freighter)
                   </button>
                   <button
                     disabled={!interactive || !!busy}
@@ -236,7 +246,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {wallet && open && (
           <section className="panel balance">
             <div>
-              <h2>{wallet.test ? "Test wallet" : "Freighter"}</h2>
+              <h2>{wallet.test ? "Test wallet" : "Varial (Freighter)"}</h2>
               <p>{balance}</p>
               <code>{wallet.address}</code>
             </div>
@@ -244,6 +254,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <CopyButton label="Copy address" value={wallet.address} />
               <button
                 onClick={() => {
+                  localStorage.removeItem(reconnectKey);
                   setWallet(undefined);
                   setOpen(false);
                   setBalance("");

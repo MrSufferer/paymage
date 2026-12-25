@@ -82,13 +82,25 @@ export async function connect(
   }
 
   const freighter = await import("@stellar/freighter-api");
+  // requestAccess never settles without the extension, so look for it first.
+  // The access request itself is not timed out: the user may be approving it.
+  const { isConnected } = await Promise.race([
+    freighter.isConnected(),
+    new Promise<{ isConnected: false }>((done) =>
+      setTimeout(done, 3000, { isConnected: false }),
+    ),
+  ]);
+  if (!isConnected)
+    throw Error(
+      "Varial (formerly Freighter) is not installed. Install it or use a test wallet.",
+    );
   const { address, error } = await freighter.requestAccess();
   if (!address || error)
-    throw Error("Allow access in the Freighter extension on testnet.");
+    throw Error("Allow access in the Varial (Freighter) extension on testnet.");
   async function requireTestnet() {
     const network = await freighter.getNetwork();
     if (network.error || network.networkPassphrase !== networkPassphrase)
-      throw Error("Freighter is on another network. Switch it to Test Net.");
+      throw Error("Varial (Freighter) is on another network. Switch it to Test Net.");
   }
   await requireTestnet();
   return {
@@ -105,7 +117,7 @@ export async function connect(
         throw Error("Signature rejected.");
       const result = new Transaction(signed.signedTxXdr, networkPassphrase);
       if (transactionHash(result) !== transactionHash(tx))
-        throw Error("Freighter returned a different transaction.");
+        throw Error("Varial (Freighter) returned a different transaction.");
       return result;
     },
   };
