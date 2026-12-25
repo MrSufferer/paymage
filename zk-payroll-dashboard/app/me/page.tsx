@@ -12,6 +12,7 @@ import {
 import { Progress } from "@/components/progress";
 import { Mark } from "@/components/mark";
 import { Burn } from "@/components/burn";
+import { IncomeProof } from "@/components/income-proof";
 import { contract } from "@/lib/config";
 import { ensureTrustline, freshWallet, type Wallet } from "@/lib/wallet";
 import {
@@ -237,6 +238,13 @@ export default function Me() {
             secret={person.secret}
             reload={reload}
             loading={loading || !!error}
+          />
+          <IncomeProof
+            key={"income" + hash + person.code}
+            slip={info.slip}
+            secret={person.secret}
+            nullifiers={info.nullifiers}
+            token={info.run.token}
           />
           <details className="access panel">
             <summary>Pay code and browser backup</summary>

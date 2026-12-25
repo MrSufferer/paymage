@@ -9,6 +9,7 @@ import {
 import { contract, liveRun } from "../lib/config";
 import { Ledger } from "./network";
 import { mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
 
 const shots = process.env.SHOTS_DIR;
 async function capture(page: Page, name: string) {
@@ -811,6 +812,109 @@ test("first-use guide supports keyboard, skipping, returning and both roles", as
   await expect(page.locator("main [role=alert]")).toContainText(
     "Could not read",
   );
+});
+
+test("income proof: warn, create, verify elsewhere, reject tampering and retry", async ({
+  page,
+  browser,
+}) => {
+  const ledger = new Ledger();
+  await start(page, ledger);
+  await schedule(page);
+  await page.getByLabel("Unlock tranches").fill("2");
+  await review(page);
+  await sign(page, "Prove and fund");
+  await page.getByRole("link", { name: "Open payslip" }).click();
+  await page.getByText("Income proof", { exact: true }).click();
+  await expect(page.getByText("Before you create a link")).toBeVisible();
+  await expect(page.getByText(/find its claim transaction/)).toBeVisible();
+  const audience = "Chủ nhà Nguyễn Thị Ánh";
+  await page.getByLabel("Prepared for").fill(audience);
+  await capture(page, "income-form");
+  await page.getByRole("button", { name: "Create proof link" }).click();
+  const open = page.getByRole("link", { name: "Open proof" });
+  await expect(open).toBeVisible();
+  await capture(page, "income-link");
+  const url = new URL((await open.getAttribute("href"))!);
+  expect(url.pathname + url.search).toBe("/verify");
+
+  const data = JSON.parse(
+    Buffer.from(url.hash.slice(1), "base64url").toString(),
+  );
+  const saved = await page.evaluate(() =>
+    localStorage.getItem("paymage:employee"),
+  );
+  expect(JSON.stringify(data)).not.toContain(saved);
+  expect(JSON.stringify(data)).not.toMatch(/secret|salt|leaves|path|pm1/);
+  expect(data.notes).toHaveLength(2);
+  // Recompute the bound hash here, independently of the app.
+  const digest = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "paymage:income:v1",
+        data.contract,
+        data.run,
+        audience,
+        data.expiry,
+        data.nonce,
+      ]),
+    )
+    .digest("hex");
+  const payoutHash =
+    BigInt("0x" + digest) %
+    21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+  const root = scValToNative(ledger.run.notes_root);
+  for (const note of data.notes)
+    ledger.proofs.set(note.proof, [
+      root,
+      BigInt(note.nullifier),
+      BigInt(note.amount),
+      BigInt(note.unlockAt),
+      payoutHash,
+    ]);
+
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  await ledger.intercept(context);
+  const viewer = await context.newPage();
+  await viewer.goto(url.href);
+  await expect(viewer.getByText("Verified", { exact: true })).toBeVisible();
+  expect(ledger.verified).toBe(2);
+  await expect(viewer.locator(".slip-summary")).toContainText("10 XLM");
+  await expect(viewer.locator(".slip-summary")).toContainText(audience);
+  await expect(viewer.getByText(ledger.employer)).toBeVisible();
+  await expect(viewer.getByText("Claimable", { exact: true })).toBeVisible();
+  await expect(viewer.getByText("Locked", { exact: true })).toBeVisible();
+  await expect(viewer.getByText(/Anyone can fund a payroll run/)).toBeVisible();
+  await capture(viewer, "verify");
+
+  ledger.spent.add(BigInt(data.notes[0].nullifier));
+  await viewer.reload();
+  await expect(viewer.getByText("Claimed", { exact: true })).toBeVisible();
+  ledger.expired = true;
+  await viewer.reload();
+  await expect(viewer.getByText("Unclaimed, run expired")).toBeVisible();
+  ledger.expired = false;
+
+  const alert = viewer.locator("main [role=alert]");
+  const altered = structuredClone(data);
+  altered.notes[1].amount = "900000000";
+  for (const changed of [altered, { ...data, audience: "Another bank" }]) {
+    const hash = Buffer.from(JSON.stringify(changed)).toString("base64url");
+    await viewer.goto("/verify#" + hash);
+    await expect(alert).toContainText("Invalid proof");
+    await expect(viewer.getByText("Verified", { exact: true })).toHaveCount(0);
+  }
+  await capture(viewer, "verify-invalid");
+
+  ledger.verifierUnavailable = true;
+  await viewer.goto(url.href);
+  await expect(alert).toContainText("Could not check");
+  await expect(alert).not.toContainText("Invalid proof");
+  await capture(viewer, "verify-unreachable");
+  ledger.verifierUnavailable = false;
+  await viewer.getByRole("button", { name: "Retry" }).click();
+  await expect(viewer.getByText("Verified", { exact: true })).toBeVisible();
+  await context.close();
 });
 
 test("mobile stepper previews CSV errors, individual split notes and strict expiry", async ({
