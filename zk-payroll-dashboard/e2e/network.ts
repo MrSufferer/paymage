@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { contract } from "../lib/config";
+import { claimVerifier, contract } from "../lib/config";
 import { expect, type BrowserContext } from "@playwright/test";
 import {
   Networks,
@@ -38,6 +38,16 @@ function fields(values: Record<string, xdr.ScVal>) {
           }),
       ),
   );
+}
+
+function simulated(value: xdr.ScVal) {
+  return {
+    latestLedger,
+    minResourceFee: "100",
+    transactionData: new SorobanDataBuilder().build().toXDR("base64"),
+    results: [{ xdr: base64(value), auth: [] }],
+    events: [],
+  };
 }
 
 function confirmed(
@@ -93,6 +103,10 @@ export class Ledger {
   fundingPage?: Promise<void>;
   confirmation?: Promise<void>;
   spent = new Set<bigint>();
+  // Proof to the only public inputs the mock claim verifier accepts for it.
+  proofs = new Map<string, bigint[]>();
+  verified = 0;
+  verifierUnavailable = false;
   lost = false;
   failFunding = false;
   dropFunding = false;
@@ -280,6 +294,19 @@ export class Ledger {
       const fn = invocation.functionName.toString();
       const args = invocation.args;
       const current = xdr.ScVal.scvAddress(invocation.contractAddress);
+      if (scValToNative(current) === claimVerifier) {
+        expect([method, fn]).toEqual(["simulateTransaction", "verify"]);
+        if (this.verifierUnavailable) return route.abort();
+        const { a, b, c } = scValToNative(args[0]);
+        const proof = Buffer.concat([a, b, c]).toString("hex");
+        if (String(scValToNative(args[1])) !== String(this.proofs.get(proof)))
+          return respond({
+            latestLedger,
+            error: "HostError: Error(Contract, #0)",
+          });
+        this.verified++;
+        return respond(simulated(bool(true)));
+      }
       expect(scValToNative(current)).toBe(contract);
       function derive(employer: xdr.ScVal, root: xdr.ScVal) {
         const payload = xdr.ScVal.scvVec([current, employer, root]).toXDR();
@@ -329,14 +356,7 @@ export class Ledger {
         default:
           throw Error("Unexpected function " + fn);
       }
-      if (method === "simulateTransaction")
-        return respond({
-          latestLedger,
-          minResourceFee: "100",
-          transactionData: new SorobanDataBuilder().build().toXDR("base64"),
-          results: [{ xdr: base64(value), auth: [] }],
-          events: [],
-        });
+      if (method === "simulateTransaction") return respond(simulated(value));
       expect(method).toBe("sendTransaction");
       expect(
         Keypair.fromPublicKey(tx.source).verify(

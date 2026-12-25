@@ -4,7 +4,7 @@ export type Token = "XLM" | "USDC";
 export const unit = 10_000_000n;
 export const earnBuffer = 1_000n;
 const limit = 1n << 50n;
-const modulus =
+export const modulus =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 export const now = () => Math.floor(Date.now() / 1000);
 
