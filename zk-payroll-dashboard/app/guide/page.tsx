@@ -130,6 +130,28 @@ export default function Guide() {
           delay reclaim.
         </p>
       </section>
+      <section className="panel access">
+        <h2>Prove your income</h2>
+        <p>
+          Open your private payslip and expand <b>Income proof</b>. Read the
+          warning, pick notes, enter who the link is for and when it expires,
+          then choose <b>Create proof link</b>. The reader opens the link and
+          needs no wallet.
+        </p>
+        <p>
+          It reuses the claim proof and its verifier on Stellar, so it needs no
+          new circuit or contract. The proof is tied to the name and expiry you
+          entered instead of a payment destination, so it cannot move funds.
+        </p>
+        <p>
+          It shows what a run allocated to you. It does not prove identity,
+          employment or payment, and anyone can fund a run, so the reader should
+          confirm the employer’s address. The link lets the reader find each
+          note’s claim transaction and destination, can be forwarded and cannot
+          be revoked. The reader should check that it opens on a site they
+          trust.
+        </p>
+      </section>
     </>
   );
 }
