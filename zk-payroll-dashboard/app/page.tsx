@@ -64,8 +64,7 @@ export default function Home() {
       <div className="hero">
         <div>
           <h1>
-            Team payroll
-            <br /> on Stellar
+            Pay your team without publishing who earned what
           </h1>
           <p className="intro">
             Fund one total in <Mark name="XLM" /> XLM or <Mark name="USDC" />{" "}
