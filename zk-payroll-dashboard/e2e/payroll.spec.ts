@@ -7,6 +7,9 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { contract, liveRun } from "../lib/config";
+import { address, i128, u256, u64 } from "../lib/chain";
+import { tokens } from "../lib/wallet";
+import savedRun from "../lib/saved-run.json";
 import { Ledger } from "./network";
 import { mkdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -1063,6 +1066,21 @@ test("an employee with no wallet claims through the relayer, one note and then a
   const alert = employee.locator("main [role=alert]");
   const claimed = employee.getByText("Claimed", { exact: true });
   await expect(claim).toHaveCount(5);
+  // Someone with no wallet gets an address here; its key is saved first.
+  await employee.getByRole("button", { name: "Use a new address" }).click();
+  const created = await input.inputValue();
+  const secret = await employee.evaluate(
+    (address) =>
+      localStorage.getItem(
+        Object.keys(localStorage).find((key) => key.endsWith(":" + address))!,
+      )!,
+    created,
+  );
+  expect(Keypair.fromSecret(secret).publicKey()).toBe(created);
+  await expect(
+    employee.getByRole("button", { name: "Copy secret" }),
+  ).toBeVisible();
+  ledger.missing.add(created);
   await capture(employee, "relay");
 
   // The relayer fails before sending: fall back to the wallet route.
@@ -1075,6 +1093,7 @@ test("an employee with no wallet claims through the relayer, one note and then a
   await employee
     .getByRole("button", { name: "Claim without a wallet" })
     .click();
+  await input.fill(created);
   await claim.first().click();
   await expect(claimed).toHaveCount(1);
   await expect(claim).toHaveCount(4);
@@ -1097,9 +1116,10 @@ test("an employee with no wallet claims through the relayer, one note and then a
   await all.click();
   await expect(claimed).toHaveCount(5);
   await expect(employee.getByText("All notes claimed")).toBeVisible();
-  expect(ledger.relayed.map((c) => c.destination)).toEqual(
-    Array(5).fill(destination),
-  );
+  expect(ledger.relayed.map((c) => c.destination)).toEqual([
+    created,
+    ...Array(4).fill(destination),
+  ]);
   expect(ledger.signers).toEqual([]);
   expect(
     await employee.evaluate(() => localStorage.getItem("paymage:test-wallet")),
@@ -1129,4 +1149,70 @@ test("without a relayer key the claim falls back to a wallet", async ({
     page.getByRole("button", { name: "Use a fresh test address" }),
   ).toBeEnabled();
   await expect(page.getByText(/without a wallet/)).toHaveCount(0);
+});
+
+test("Claim all ready signs each note with the chosen wallet", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await start(page, ledger);
+  // 10 + 5 + 1: three notes.
+  await page.getByLabel("Salary").fill("16");
+  await schedule(page);
+  await review(page);
+  await sign(page, "Prove and fund");
+  await page.getByText("Open payslip").click();
+  await page.getByRole("button", { name: "Use a fresh test address" }).click();
+  const input = page.getByLabel("Stellar address");
+  await expect(input).toHaveValue(/^G/);
+  const fresh = await input.inputValue();
+  await page.getByRole("button", { name: "Claim all ready (3)" }).click();
+  for (let signed = 1; signed <= 3; signed++) {
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText(fresh);
+    await dialog.getByRole("button", { name: "Sign transaction" }).click();
+    await expect.poll(() => ledger.signers.length).toBe(signed);
+  }
+  await expect(page.getByText("Claimed", { exact: true })).toHaveCount(3);
+  expect(ledger.signers).toEqual(Array(3).fill(fresh));
+  await expect(page.getByText("All notes claimed")).toBeVisible();
+});
+
+test("the featured run keeps its claim list after RPC drops the events", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  ledger.id = BigInt(liveRun);
+  const claimed = savedRun.claims.reduce((n, c) => n + BigInt(c.amount), 0n);
+  ledger.run = {
+    employer: address(Keypair.random().publicKey()),
+    token: address(tokens.XLM),
+    notes_root: u256(1n),
+    total: i128(3_940_000_000n),
+    claimed: i128(claimed),
+    expires_at: u64(BigInt(Math.floor(Date.now() / 1000) + 86400)),
+    earn: xdr.ScVal.scvBool(false),
+    shares: i128(0n),
+    reclaimed: xdr.ScVal.scvBool(false),
+  };
+  await ledger.intercept(page.context());
+  await page.goto("/run/" + liveRun);
+  const saved = page.getByRole("link", {
+    name: "Saved record, check it on Stellar Expert",
+    exact: true,
+  });
+  await expect(saved).toHaveCount(savedRun.claims.length);
+  for (const [i, claim] of savedRun.claims.entries())
+    await expect(saved.nth(i)).toHaveAttribute(
+      "href",
+      "https://stellar.expert/explorer/testnet/tx/" + claim.hash,
+    );
+  await expect(
+    page.getByRole("link", { name: /^Funding transaction · saved record/ }),
+  ).toHaveAttribute(
+    "href",
+    "https://stellar.expert/explorer/testnet/tx/" + savedRun.fundingHash,
+  );
+  await expect(page.getByText(/Some claims are outside/)).toHaveCount(0);
+  await capture(page, "saved-record");
 });

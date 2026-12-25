@@ -14,6 +14,7 @@ import {
   type Run,
 } from "@/lib/chain";
 import { contract } from "@/lib/config";
+import { withSaved } from "@/lib/saved-run";
 import { Explorer, RunNumber } from "@/components/explorer";
 
 export default function PublicRun({
@@ -29,9 +30,7 @@ function RunDetails({ runNumber }: { runNumber: string }) {
   const { wallet, refresh } = useWallet();
   const time = useClock();
   const [run, setRun] = useState<Run>();
-  const [{ claims: events, fundingHash }, setHistory] = useState<RunHistory>({
-    claims: [],
-  });
+  const [history, setHistory] = useState<RunHistory>({ claims: [] });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("Reading testnet…");
   const [revision, setRevision] = useState(0);
@@ -91,6 +90,12 @@ function RunDetails({ runNumber }: { runNumber: string }) {
     }
   }
   const expired = run && BigInt(time) >= run.expires_at;
+  // Only once the scan is over, so a claim RPC still has is never marked saved.
+  const {
+    claims: events,
+    fundingHash,
+    saved,
+  } = withSaved(busy ? "" : runNumber, history);
   return (
     <>
       <div className="page-title row">
@@ -158,7 +163,11 @@ function RunDetails({ runNumber }: { runNumber: string }) {
               <div className="actions">
                 <Explorer value={contract}>Payroll contract</Explorer>
                 {fundingHash && (
-                  <Explorer value={fundingHash}>Funding transaction</Explorer>
+                  <Explorer value={fundingHash}>
+                    {history.fundingHash
+                      ? "Funding transaction"
+                      : "Funding transaction · saved record, check it on Stellar Expert"}
+                  </Explorer>
                 )}
               </div>
             </section>
@@ -196,7 +205,11 @@ function RunDetails({ runNumber }: { runNumber: string }) {
                       "Domain " + event.domain + " · " + event.destination
                     )}
                   </code>
-                  <Explorer value={event.hash}>Claim transaction</Explorer>
+                  <Explorer value={event.hash}>
+                    {saved.has(event.hash)
+                      ? "Saved record, check it on Stellar Expert"
+                      : "Claim transaction"}
+                  </Explorer>
                 </li>
               ))}
             </ol>

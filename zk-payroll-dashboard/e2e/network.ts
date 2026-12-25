@@ -116,6 +116,8 @@ export class Ledger {
   // Each POST takes the next outcome. "lost" pays, then reports "unknown".
   relay?: ("unavailable" | "lost" | undefined)[];
   relayed: { amount: string; destination: string }[] = [];
+  // Accounts Horizon does not know yet.
+  missing = new Set<string>();
   // Proof to the only public inputs the mock claim verifier accepts for it.
   proofs = new Map<string, bigint[]>();
   verified = 0;
@@ -191,6 +193,12 @@ export class Ledger {
           return reply({});
         }
         const address = url.pathname.split("/").pop()!;
+        if (this.missing.has(address))
+          return route.fulfill({
+            status: 404,
+            json: {},
+            headers: { "access-control-allow-origin": "*" },
+          });
         expect(this.funded.has(address)).toBe(true);
         return reply({
           sequence: this.trustlines.has(address) ? "11" : "10",
