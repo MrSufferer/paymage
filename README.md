@@ -185,7 +185,7 @@ PayMage is built on top of other people's code. The split below comes from compa
 
 **From Nethermind's [stellar-private-transactions](https://github.com/NethermindEth/stellar-private-transactions)**
 
-In our first commit, 274 of the 307 files outside the dashboard are byte-identical to that repository at `6d9e975` (24 June 2026). Their code covers [app](app/) (their privacy pool web app and core crates), [circuits](circuits/) and [contracts](contracts/) apart from the payroll parts above, [circuit-keys](circuit-keys/), [poseidon2](poseidon2/), [tools](tools/), [vendor](vendor/), [scripts](scripts/), `docs/src`, [deployments](deployments/), the pool tests in [e2e-tests](e2e-tests/), the CI workflows and the root build, license and ownership files. Some of these files have changed since.
+In our first commit, 274 of the 307 files outside the dashboard are byte-identical to that repository at `6d9e975` (24 June 2026). Their code covers [app](app/) (their privacy pool web app and core crates), [circuits](circuits/) and [contracts](contracts/) apart from the payroll parts above, [circuit-keys](circuit-keys/), [poseidon2](poseidon2/), [tools](tools/), [vendor](vendor/), [scripts](scripts/), `docs/src`, [deployments](deployments/), the pool tests in [e2e-tests](e2e-tests/), the CI workflows and the root build and license files. Some of these files have changed since.
 
 PayMage's payroll flow relies on their Groth16 [verifier contract](contracts/circom-groth16-verifier/), [contract types](contracts/types/), [core prover crates](app/crates/core/), Merkle and Poseidon2 circuit templates and [poseidon2](poseidon2/).
 
