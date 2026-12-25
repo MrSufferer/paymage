@@ -223,7 +223,7 @@ export default function Pay() {
     setError("");
     setRetry(undefined);
     if (!wallet)
-      return setError("Choose Freighter or use a test wallet first.");
+      return setError("Choose Varial (Freighter) or use a test wallet first.");
     if (!plan.parts || scheduleError)
       return setError(plan.error || scheduleError);
     try {
@@ -779,7 +779,8 @@ export default function Pay() {
             {stage === 2 && (
               <>
                 <p>
-                  Claim amounts, destinations and signing wallets are public.
+                  Claim amounts and destinations are public, and so is a wallet
+                  that signs a claim.
                 </p>
                 {!wallet && <p>Choose a wallet above to sign once.</p>}
                 {!!pending && (

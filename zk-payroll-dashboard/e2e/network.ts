@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { contract } from "../lib/config";
+import { claimVerifier, contract } from "../lib/config";
 import { expect, type BrowserContext } from "@playwright/test";
 import {
+  Account,
   Networks,
   SorobanDataBuilder,
   Transaction,
@@ -9,7 +10,15 @@ import {
   scValToNative,
   Keypair,
 } from "@stellar/stellar-sdk";
-import { u64, u256, i128 } from "../lib/chain";
+import {
+  u64,
+  u256,
+  i128,
+  claimArgs,
+  operation,
+  type ClaimCall,
+} from "../lib/chain";
+import { builder } from "../lib/wallet";
 
 const base64 = (val: xdr.ScVal) => val.toXDR("base64");
 const issuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
@@ -38,6 +47,16 @@ function fields(values: Record<string, xdr.ScVal>) {
           }),
       ),
   );
+}
+
+function simulated(value: xdr.ScVal) {
+  return {
+    latestLedger,
+    minResourceFee: "100",
+    transactionData: new SorobanDataBuilder().build().toXDR("base64"),
+    results: [{ xdr: base64(value), auth: [] }],
+    events: [],
+  };
 }
 
 function confirmed(
@@ -93,6 +112,16 @@ export class Ledger {
   fundingPage?: Promise<void>;
   confirmation?: Promise<void>;
   spent = new Set<bigint>();
+  // Set to stand in for the relay route; unset, the real keyless route answers.
+  // Each POST takes the next outcome. "lost" pays, then reports "unknown".
+  relay?: ("unavailable" | "lost" | undefined)[];
+  relayed: { amount: string; destination: string }[] = [];
+  // Accounts Horizon does not know yet.
+  missing = new Set<string>();
+  // Proof to the only public inputs the mock claim verifier accepts for it.
+  proofs = new Map<string, bigint[]>();
+  verified = 0;
+  verifierUnavailable = false;
   lost = false;
   failFunding = false;
   dropFunding = false;
@@ -107,12 +136,22 @@ export class Ledger {
     await context.route("**/*", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      if (url.origin === "http://127.0.0.1:3300") {
+      if (url.origin === "http://127.0.0.1:" + (process.env.E2E_PORT ?? "3300")) {
         expect(url.searchParams.has("slip")).toBeFalsy();
         expect(JSON.stringify(request.headers()).includes("eyJsZWF2ZXMi")).toBe(
           false,
         );
-        return route.continue();
+        if (url.pathname !== "/api/relay" || !this.relay)
+          return route.continue();
+        if (request.method() === "GET")
+          return route.fulfill({ json: { available: true } });
+        const outcome = this.relay.shift();
+        if (outcome === "unavailable")
+          return route.fulfill({ status: 503, json: { error: outcome } });
+        const hash = this.recordRelay(request.postDataJSON());
+        return outcome === "lost"
+          ? route.fulfill({ status: 504, json: { error: "unknown" } })
+          : route.fulfill({ json: { hash } });
       }
       const reply = (json: unknown) =>
         route.fulfill({
@@ -154,6 +193,12 @@ export class Ledger {
           return reply({});
         }
         const address = url.pathname.split("/").pop()!;
+        if (this.missing.has(address))
+          return route.fulfill({
+            status: 404,
+            json: {},
+            headers: { "access-control-allow-origin": "*" },
+          });
         expect(this.funded.has(address)).toBe(true);
         return reply({
           sequence: this.trustlines.has(address) ? "11" : "10",
@@ -280,6 +325,19 @@ export class Ledger {
       const fn = invocation.functionName.toString();
       const args = invocation.args;
       const current = xdr.ScVal.scvAddress(invocation.contractAddress);
+      if (scValToNative(current) === claimVerifier) {
+        expect([method, fn]).toEqual(["simulateTransaction", "verify"]);
+        if (this.verifierUnavailable) return route.abort();
+        const { a, b, c } = scValToNative(args[0]);
+        const proof = Buffer.concat([a, b, c]).toString("hex");
+        if (String(scValToNative(args[1])) !== String(this.proofs.get(proof)))
+          return respond({
+            latestLedger,
+            error: "HostError: Error(Contract, #0)",
+          });
+        this.verified++;
+        return respond(simulated(bool(true)));
+      }
       expect(scValToNative(current)).toBe(contract);
       function derive(employer: xdr.ScVal, root: xdr.ScVal) {
         const payload = xdr.ScVal.scvVec([current, employer, root]).toXDR();
@@ -329,14 +387,7 @@ export class Ledger {
         default:
           throw Error("Unexpected function " + fn);
       }
-      if (method === "simulateTransaction")
-        return respond({
-          latestLedger,
-          minResourceFee: "100",
-          transactionData: new SorobanDataBuilder().build().toXDR("base64"),
-          results: [{ xdr: base64(value), auth: [] }],
-          events: [],
-        });
+      if (method === "simulateTransaction") return respond(simulated(value));
       expect(method).toBe("sendTransaction");
       expect(
         Keypair.fromPublicKey(tx.source).verify(
@@ -356,31 +407,8 @@ export class Ledger {
         if (!this.failFunding) this.recordFund(args, hash);
       }
       if (fn === "claim") {
-        const [run, , nullifier, amount, , payout] = args;
         this.signers.push(tx.source);
-        const n = scValToNative(nullifier);
-        expect(this.spent.has(n)).toBe(false);
-        this.spent.add(n);
-        if (scValToNative(this.run.earn))
-          this.run.shares = i128(
-            BigInt(scValToNative(this.run.shares)) -
-              BigInt(scValToNative(amount)),
-          );
-        this.run.claimed = i128(
-          scValToNative(this.run.claimed) + scValToNative(amount),
-        );
-        this.events.push({
-          ledger: latestLedger,
-          id: eventCursor(latestLedger, this.events.length),
-          contractId: scValToNative(current),
-          topic: [
-            base64(xdr.ScVal.scvSymbol("note_claimed_event")),
-            base64(run),
-          ],
-          value: base64(fields({ amount, nullifier, payout })),
-          type: "contract",
-          txHash: hash,
-        });
+        this.recordClaim(args, hash);
       }
       if (fn === "reclaim") this.run.reclaimed = bool(true);
       this.transactions.set(
@@ -392,6 +420,61 @@ export class Ledger {
       }
       return respond({ hash, status: "PENDING" });
     });
+  }
+
+  private recordClaim(args: xdr.ScVal[], hash: string) {
+    const [run, , nullifier, amount, , payout] = args;
+    const n = scValToNative(nullifier);
+    expect(this.spent.has(n)).toBe(false);
+    this.spent.add(n);
+    if (scValToNative(this.run.earn))
+      this.run.shares = i128(
+        BigInt(scValToNative(this.run.shares)) -
+          BigInt(scValToNative(amount)),
+      );
+    this.run.claimed = i128(
+      scValToNative(this.run.claimed) + scValToNative(amount),
+    );
+    this.events.push({
+      ledger: latestLedger,
+      id: eventCursor(latestLedger, this.events.length),
+      contractId: contract,
+      topic: [
+        base64(xdr.ScVal.scvSymbol("note_claimed_event")),
+        base64(run),
+      ],
+      value: base64(fields({ amount, nullifier, payout })),
+      type: "contract",
+      txHash: hash,
+    });
+  }
+
+  // What the relayer does: a channel account submits the claim, nobody signs.
+  private recordRelay(body: Record<string, string> & Pick<ClaimCall, "payout">) {
+    const args = claimArgs({
+      run: BigInt(body.run),
+      proof: body.proof,
+      nullifier: BigInt(body.nullifier),
+      amount: BigInt(body.amount),
+      unlockAt: BigInt(body.unlockAt),
+      payout: body.payout,
+    });
+    expect(BigInt(body.run)).toBe(this.id);
+    const channel = new Account(Keypair.random().publicKey(), "0");
+    const tx = builder(channel)
+      .addOperation(operation("claim", args))
+      .build();
+    const hash = Buffer.from(tx.hash()).toString("hex");
+    this.recordClaim(args, hash);
+    this.transactions.set(
+      hash,
+      confirmed(tx.toXDR(), xdr.ScVal.scvVoid()),
+    );
+    this.relayed.push({
+      amount: body.amount,
+      destination: body.payout.destination,
+    });
+    return hash;
   }
 
   private recordFund(args: xdr.ScVal[], hash: string) {

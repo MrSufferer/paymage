@@ -20,7 +20,7 @@ const steps = [
   ],
   [
     "Employee · Claim a note",
-    "Choose a destination and sign for each ready note. Claim amounts, destinations and signing wallets are public. Follow the run link to check the receipt.",
+    "Choose a destination and claim each ready note. Claim amounts and destinations are public, and so is a wallet that signs a claim. Follow the run link to check the receipt.",
   ],
 ];
 

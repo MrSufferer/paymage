@@ -16,10 +16,13 @@ import {
   account,
   buyUsdc,
   connect,
+  NotInstalled,
   type Approve,
   type Wallet,
 } from "@/lib/wallet";
 import { now, parseAmount } from "@/lib/payroll";
+
+const reconnectKey = "paymage:test-connected";
 
 type Session = { wallet?: Wallet; refresh: () => void; approve: Approve };
 const Context = createContext<Session>({
@@ -128,7 +131,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
     try {
       await fn();
     } catch (e) {
-      setError(message(e));
+      setError(
+        message(e) +
+          (e instanceof NotInstalled
+            ? ""
+            : " Check your wallet and try again."),
+      );
     } finally {
       setBusy("");
     }
@@ -136,8 +144,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
   function choose(test: boolean) {
     act("Connecting…", async () => {
       setWallet(await connect(test, approve));
+      if (test) localStorage.setItem(reconnectKey, "1");
     });
   }
+  // Test wallet only: reconnecting an extension could open its popup.
+  useEffect(() => {
+    if (!localStorage.getItem(reconnectKey)) return;
+    const timer = setTimeout(choose, 0, true);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per page load
+  }, []);
   return (
     <Context.Provider value={{ wallet, refresh, approve }}>
       <dialog
@@ -218,7 +234,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     disabled={!interactive || !!busy}
                     onClick={() => choose(false)}
                   >
-                    Freighter
+                    Varial (Freighter)
                   </button>
                   <button
                     disabled={!interactive || !!busy}
@@ -236,7 +252,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {wallet && open && (
           <section className="panel balance">
             <div>
-              <h2>{wallet.test ? "Test wallet" : "Freighter"}</h2>
+              <h2>{wallet.test ? "Test wallet" : "Varial (Freighter)"}</h2>
               <p>{balance}</p>
               <code>{wallet.address}</code>
             </div>
@@ -244,6 +260,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <CopyButton label="Copy address" value={wallet.address} />
               <button
                 onClick={() => {
+                  localStorage.removeItem(reconnectKey);
                   setWallet(undefined);
                   setOpen(false);
                   setBalance("");
@@ -284,7 +301,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </p>
         )}
         {busy && <p role="status">{busy}</p>}
-        {error && <p role="alert">{error} Check your wallet and try again.</p>}
+        {error && <p role="alert">{error}</p>}
         {children}
       </main>
       <footer className="wrap">

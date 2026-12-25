@@ -19,23 +19,30 @@ export function Progress({
   busy,
   amount,
   funding = false,
+  relayed = false,
 }: {
   busy: string;
   amount: string;
   funding?: boolean;
+  relayed?: boolean;
 }) {
   if (!busy) return null;
   const phase = Object.keys(phases).indexOf(busy);
   if (phase < 0) return <p role="status">{busy}</p>;
+  // A relayed claim has nothing to prepare or sign here.
+  const steps = relayed
+    ? ["Proof", "Ledger"]
+    : ["Proof", "Prepare", "Sign", "Ledger"];
+  const step = relayed ? Math.min(phase, 1) : phase;
   return (
     <div className="progress">
       <b>{amount}</b>
       <ol>
-        {["Proof", "Prepare", "Sign", "Ledger"].map((name, i) => (
+        {steps.map((name, i) => (
           <li
             key={name}
-            aria-current={i === phase ? "step" : undefined}
-            className={i <= phase ? "active" : undefined}
+            aria-current={i === step ? "step" : undefined}
+            className={i <= step ? "active" : undefined}
           >
             {name}
           </li>

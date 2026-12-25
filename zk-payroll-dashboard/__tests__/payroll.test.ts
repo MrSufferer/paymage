@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { beforeAll, expect, test } from "vitest";
+import { beforeAll, expect, test, vi } from "vitest";
 import * as zk from "../public/zk/notes";
 import { createEntry } from "../lib/journal";
 import { contract } from "../lib/config";
@@ -179,4 +179,46 @@ test("payslips isolate owners and reject tampering, malformed numbers and duplic
   }
   parsed.notes[0].amount++;
   expect(() => validate(zk, parsed, 1n, inputs.notesRoot, "USDC")).toThrow();
+});
+
+test("padding leaves are salted, so one real note cannot be told apart", () => {
+  const { inputs, drafts } = prepare(
+    zk,
+    [zk.owner(1n)],
+    split([5n], "XLM", 1).parts,
+    100,
+    60,
+  );
+  expect(new Set(drafts[0].leaves).size).toBe(32);
+  expect(inputs.totalAmount).toBe(5n);
+  expect(drafts[0].notes).toHaveLength(1);
+});
+
+test("padding is shuffled among real notes and belongs to nobody", () => {
+  const random = crypto.getRandomValues.bind(crypto);
+  // A shuffle that always picks index 0 rotates the slots left by one.
+  const spy = vi
+    .spyOn(crypto, "getRandomValues")
+    .mockImplementation((array) =>
+      array instanceof Uint32Array ? array.fill(0) : random(array!),
+    );
+  const owners = [zk.owner(1n), zk.owner(2n)];
+  const { inputs, drafts } = prepare(
+    zk,
+    owners,
+    split([5n, 7n], "XLM", 1).parts,
+    100,
+    60,
+  );
+  spy.mockRestore();
+  expect(inputs.totalAmount).toBe(12n);
+  expect(drafts.map((d) => d.notes.map((n) => [n.index, n.amount]))).toEqual([
+    [[31, 5n]],
+    [[0, 7n]],
+  ]);
+  for (const [person, draft] of drafts.entries())
+    for (const note of draft.notes)
+      expect(zk.leaf({ ...note, ownerPk: owners[person] })).toBe(
+        draft.leaves[note.index],
+      );
 });

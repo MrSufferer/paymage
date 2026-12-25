@@ -4,7 +4,7 @@ export type Token = "XLM" | "USDC";
 export const unit = 10_000_000n;
 export const earnBuffer = 1_000n;
 const limit = 1n << 50n;
-const modulus =
+export const modulus =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 export const now = () => Math.floor(Date.now() / 1000);
 
@@ -111,7 +111,8 @@ const decimal = z
   .string()
   .regex(/^(0|[1-9]\d{0,76})$/)
   .transform(BigInt);
-const field = decimal.pipe(z.bigint().lt(modulus));
+export const field = decimal.pipe(z.bigint().lt(modulus));
+export const noteAmount = decimal.pipe(z.bigint().positive().lt(limit));
 export const secretValue = field.pipe(z.bigint().positive());
 export const runId = decimal.pipe(z.bigint().lt(1n << 64n));
 const slipSchema = z.strictObject({
@@ -122,7 +123,7 @@ const slipSchema = z.strictObject({
     .array(
       z.strictObject({
         index: z.int().min(0).max(31),
-        amount: decimal.pipe(z.bigint().positive().lt(limit)),
+        amount: noteAmount,
         unlockAt: runId,
         salt: secretValue,
       }),
@@ -190,6 +191,16 @@ export function prepare(
     salt: scalar(),
     unlockAt: BigInt(start + tranche * interval),
   }));
+  // Pad before the shuffle, each with its own salt: identical trailing leaves
+  // would tell every employee how many notes in the run are real.
+  while (notes.length < 32)
+    notes.push({
+      person: -1,
+      amount: 0n,
+      ownerPk: 0n,
+      salt: scalar(),
+      unlockAt: 0n,
+    });
   for (let i = notes.length - 1; i > 0; i--) {
     const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
     [notes[i], notes[j]] = [notes[j], notes[i]];

@@ -1047,6 +1047,13 @@ dialog textarea {
 .payslip label {
   margin: 16px 0;
 }
+.access form {
+  margin-top: 16px;
+}
+legend {
+  padding: 0;
+  font-weight: 650;
+}
 .note {
   border-top: 1px solid var(--line);
   padding: 16px 0;

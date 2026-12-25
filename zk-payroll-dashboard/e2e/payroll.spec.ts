@@ -7,8 +7,12 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { contract, liveRun } from "../lib/config";
+import { address, i128, u256, u64 } from "../lib/chain";
+import { tokens } from "../lib/wallet";
+import savedRun from "../lib/saved-run.json";
 import { Ledger } from "./network";
 import { mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
 
 const shots = process.env.SHOTS_DIR;
 async function capture(page: Page, name: string) {
@@ -170,6 +174,7 @@ test("production headers allow the local prover and Freighter signing", async ({
           source: "FREIGHTER_EXTERNAL_MSG_RESPONSE",
           messagedId: data.messageId,
           publicKey,
+          isConnected: true,
           isAllowed: true,
           signerAddress: publicKey,
           signedTransaction,
@@ -204,11 +209,11 @@ test("production headers allow the local prover and Freighter signing", async ({
     }, passphrase);
   const alert = page.locator("main [role=alert]");
   await useNetwork(Networks.PUBLIC);
-  await page.getByRole("button", { name: "Freighter" }).click();
+  await page.getByRole("button", { name: "Varial (Freighter)" }).click();
   await expect(alert).toContainText("Switch it to Test Net");
   await expect(page.locator(".wallet button")).toHaveCount(2);
   await useNetwork(Networks.TESTNET);
-  await page.getByRole("button", { name: "Freighter" }).click();
+  await page.getByRole("button", { name: "Varial (Freighter)" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
   await page.getByText("Add myself").click();
   await page.getByLabel("Name", { exact: true }).fill("Sam");
@@ -320,9 +325,8 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
   await source.close();
   await other.close();
   await link.click();
-  await expect(
-    page.getByRole("button", { name: "Use a test wallet" }),
-  ).toBeVisible();
+  // The test wallet reconnects on this full page load.
+  await expect(page.locator(".wallet button")).toHaveCount(1);
   await expect(page.getByText(/Locked ·/)).toBeVisible();
   await expect(page.getByText("Ready", { exact: true })).toBeVisible();
   await expect(page.locator(".slip-summary")).toContainText("5 XLM");
@@ -386,7 +390,6 @@ test("XLM · employer to employee, privacy, lock, spent note, public claims and 
   await expect(late.getByText(/Unlocks at or after expiry/)).toBeVisible();
   await late.close();
   await page.getByText("Refresh run").click();
-  await page.getByRole("button", { name: "Use a test wallet" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
   await capture(page, "expired");
   await sign(page, "Reclaim for employer", [
@@ -462,7 +465,6 @@ test("rejected signature, retry and unknown funding result recovered on reload",
   expect(ledger.transactions.size).toBe(1);
   expect(ledger.reads).toBe(2);
   await page.getByText("Open payslip").click();
-  await page.getByRole("button", { name: "Use a test wallet" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
   await expect(page.getByText("Ready", { exact: true })).toBeVisible();
 });
@@ -585,7 +587,6 @@ test("mobile Circle USDC · trustline and swap, CCTP burn, polling, raw fallback
   await review(page);
   await sign(page, "Prove and fund");
   await page.getByText("Open payslip").click();
-  await page.getByRole("button", { name: "Use a test wallet" }).click();
   await expect(page.locator(".wallet button")).toHaveCount(1);
   await sign(page, "Use a fresh test address");
   await expect(page.getByText("Copy secret")).toBeVisible();
@@ -813,6 +814,109 @@ test("first-use guide supports keyboard, skipping, returning and both roles", as
   );
 });
 
+test("income proof: warn, create, verify elsewhere, reject tampering and retry", async ({
+  page,
+  browser,
+}) => {
+  const ledger = new Ledger();
+  await start(page, ledger);
+  await schedule(page);
+  await page.getByLabel("Unlock tranches").fill("2");
+  await review(page);
+  await sign(page, "Prove and fund");
+  await page.getByRole("link", { name: "Open payslip" }).click();
+  await page.getByText("Income proof", { exact: true }).click();
+  await expect(page.getByText("Before you create a link")).toBeVisible();
+  await expect(page.getByText(/find its claim transaction/)).toBeVisible();
+  const audience = "Chủ nhà Nguyễn Thị Ánh";
+  await page.getByLabel("Prepared for").fill(audience);
+  await capture(page, "income-form");
+  await page.getByRole("button", { name: "Create proof link" }).click();
+  const open = page.getByRole("link", { name: "Open proof" });
+  await expect(open).toBeVisible();
+  await capture(page, "income-link");
+  const url = new URL((await open.getAttribute("href"))!);
+  expect(url.pathname + url.search).toBe("/verify");
+
+  const data = JSON.parse(
+    Buffer.from(url.hash.slice(1), "base64url").toString(),
+  );
+  const saved = await page.evaluate(() =>
+    localStorage.getItem("paymage:employee"),
+  );
+  expect(JSON.stringify(data)).not.toContain(saved);
+  expect(JSON.stringify(data)).not.toMatch(/secret|salt|leaves|path|pm1/);
+  expect(data.notes).toHaveLength(2);
+  // Recompute the bound hash here, independently of the app.
+  const digest = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "paymage:income:v1",
+        data.contract,
+        data.run,
+        audience,
+        data.expiry,
+        data.nonce,
+      ]),
+    )
+    .digest("hex");
+  const payoutHash =
+    BigInt("0x" + digest) %
+    21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+  const root = scValToNative(ledger.run.notes_root);
+  for (const note of data.notes)
+    ledger.proofs.set(note.proof, [
+      root,
+      BigInt(note.nullifier),
+      BigInt(note.amount),
+      BigInt(note.unlockAt),
+      payoutHash,
+    ]);
+
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  await ledger.intercept(context);
+  const viewer = await context.newPage();
+  await viewer.goto(url.href);
+  await expect(viewer.getByText("Verified", { exact: true })).toBeVisible();
+  expect(ledger.verified).toBe(2);
+  await expect(viewer.locator(".slip-summary")).toContainText("10 XLM");
+  await expect(viewer.locator(".slip-summary")).toContainText(audience);
+  await expect(viewer.getByText(ledger.employer)).toBeVisible();
+  await expect(viewer.getByText("Claimable", { exact: true })).toBeVisible();
+  await expect(viewer.getByText("Locked", { exact: true })).toBeVisible();
+  await expect(viewer.getByText(/Anyone can fund a payroll run/)).toBeVisible();
+  await capture(viewer, "verify");
+
+  ledger.spent.add(BigInt(data.notes[0].nullifier));
+  await viewer.reload();
+  await expect(viewer.getByText("Claimed", { exact: true })).toBeVisible();
+  ledger.expired = true;
+  await viewer.reload();
+  await expect(viewer.getByText("Unclaimed, run expired")).toBeVisible();
+  ledger.expired = false;
+
+  const alert = viewer.locator("main [role=alert]");
+  const altered = structuredClone(data);
+  altered.notes[1].amount = "900000000";
+  for (const changed of [altered, { ...data, audience: "Another bank" }]) {
+    const hash = Buffer.from(JSON.stringify(changed)).toString("base64url");
+    await viewer.goto("/verify#" + hash);
+    await expect(alert).toContainText("Invalid proof");
+    await expect(viewer.getByText("Verified", { exact: true })).toHaveCount(0);
+  }
+  await capture(viewer, "verify-invalid");
+
+  ledger.verifierUnavailable = true;
+  await viewer.goto(url.href);
+  await expect(alert).toContainText("Could not check");
+  await expect(alert).not.toContainText("Invalid proof");
+  await capture(viewer, "verify-unreachable");
+  ledger.verifierUnavailable = false;
+  await viewer.getByRole("button", { name: "Retry" }).click();
+  await expect(viewer.getByText("Verified", { exact: true })).toBeVisible();
+  await context.close();
+});
+
 test("mobile stepper previews CSV errors, individual split notes and strict expiry", async ({
   page,
 }) => {
@@ -872,4 +976,243 @@ test("mobile stepper previews CSV errors, individual split notes and strict expi
     "Lee, Sam",
   );
   expect(ledger.transactions.size).toBe(0);
+});
+
+test("without the extension Varial reports it is missing and the test wallet stays usable", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await ledger.intercept(page.context());
+  await page.goto("/pay");
+  await page.getByRole("button", { name: "Varial (Freighter)" }).click();
+  await expect(page.locator("main [role=alert]")).toHaveText(
+    "Varial (formerly Freighter) is not installed. Install it or use a test wallet.",
+    { timeout: 10000 },
+  );
+  await page.getByRole("button", { name: "Use a test wallet" }).click();
+  await expect(page.locator(".wallet button")).toHaveCount(1);
+});
+
+test("the test wallet reconnects after a reload until disconnected, without asking the extension", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await ledger.intercept(page.context());
+  await page.addInitScript(() => {
+    window.addEventListener("message", ({ data }) => {
+      if (data?.source === "FREIGHTER_EXTERNAL_MSG_REQUEST")
+        sessionStorage.setItem("asked-extension", "1");
+    });
+  });
+  await page.goto("/pay");
+  await page.getByRole("button", { name: "Use a test wallet" }).click();
+  const menu = page.locator(".wallet button");
+  await expect(menu).toHaveCount(1);
+  const address = await menu.innerText();
+  await page.reload();
+  await expect(menu).toHaveText(address);
+  await menu.click();
+  await page.getByRole("button", { name: "Disconnect" }).click();
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Use a test wallet" }),
+  ).toBeEnabled();
+  await expect(menu).toHaveCount(2);
+  expect(
+    await page.evaluate(() => [
+      localStorage.getItem("paymage:test-connected"),
+      sessionStorage.getItem("asked-extension"),
+    ]),
+  ).toEqual([null, null]);
+});
+
+test("an employee with no wallet claims through the relayer, one note and then all", async ({
+  page,
+  browser,
+}) => {
+  const ledger = new Ledger();
+  ledger.relay = [];
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  await ledger.intercept(context);
+  const employee = await context.newPage();
+  await employee.goto("/me");
+  const code = await employee.locator(".paycode").innerText();
+
+  await ledger.intercept(page.context());
+  await page.goto("/pay");
+  await page.getByRole("button", { name: "Use a test wallet" }).click();
+  await expect(page.locator(".wallet button")).toHaveCount(1);
+  await page.getByLabel("Name", { exact: true }).fill("Alex");
+  await page.getByLabel("Pay code", { exact: true }).fill(code);
+  // 10 + 5 + 1 + 1 + 1: five notes.
+  await page.getByLabel("Salary").fill("18");
+  await schedule(page);
+  await review(page);
+  await sign(page, "Prove and fund");
+  const link = page.getByRole("link", { name: "Open payslip" });
+  await employee.goto((await link.getAttribute("href"))!);
+
+  await expect(employee.getByText(/Claim without a wallet\./)).toBeVisible();
+  await expect(
+    employee.getByRole("button", { name: "Use a fresh test address" }),
+  ).toHaveCount(0);
+  await expect(employee.getByText(/observers link them/)).toBeVisible();
+  const destination = Keypair.random().publicKey();
+  ledger.funded.add(destination);
+  const input = employee.getByLabel("Stellar address");
+  await input.fill(destination);
+  const claim = employee.getByRole("button", { name: "Claim", exact: true });
+  const all = employee.getByRole("button", { name: /Claim all ready/ });
+  const alert = employee.locator("main [role=alert]");
+  const claimed = employee.getByText("Claimed", { exact: true });
+  await expect(claim).toHaveCount(5);
+  // Someone with no wallet gets an address here; its key is saved first.
+  await employee.getByRole("button", { name: "Use a new address" }).click();
+  const created = await input.inputValue();
+  const secret = await employee.evaluate(
+    (address) =>
+      localStorage.getItem(
+        Object.keys(localStorage).find((key) => key.endsWith(":" + address))!,
+      )!,
+    created,
+  );
+  expect(Keypair.fromSecret(secret).publicKey()).toBe(created);
+  await expect(
+    employee.getByRole("button", { name: "Copy secret" }),
+  ).toBeVisible();
+  ledger.missing.add(created);
+  await capture(employee, "relay");
+
+  // The relayer fails before sending: fall back to the wallet route.
+  ledger.relay.push("unavailable");
+  await claim.first().click();
+  await expect(alert).toContainText("isn't available right now");
+  await expect(
+    employee.getByRole("button", { name: "Use a fresh test address" }),
+  ).toBeVisible();
+  await employee
+    .getByRole("button", { name: "Claim without a wallet" })
+    .click();
+  await input.fill(created);
+  await claim.first().click();
+  await expect(claimed).toHaveCount(1);
+  await expect(claim).toHaveCount(4);
+
+  // The second of the batch is paid but the answer is lost: stop and check.
+  ledger.relay.push(undefined, "lost");
+  await input.fill(destination);
+  await all.click();
+  await expect(alert).toContainText("1 of 4 notes claimed.");
+  await expect(alert).toContainText("couldn't confirm");
+  for (const button of await claim.all()) await expect(button).toBeDisabled();
+  expect(ledger.relayed).toHaveLength(3);
+  await employee.getByRole("button", { name: "Refresh notes" }).click();
+  await expect(claimed).toHaveCount(3);
+
+  await employee
+    .getByRole("button", { name: "Claim without a wallet" })
+    .click();
+  await input.fill(destination);
+  await all.click();
+  await expect(claimed).toHaveCount(5);
+  await expect(employee.getByText("All notes claimed")).toBeVisible();
+  expect(ledger.relayed.map((c) => c.destination)).toEqual([
+    created,
+    ...Array(4).fill(destination),
+  ]);
+  expect(ledger.signers).toEqual([]);
+  expect(
+    await employee.evaluate(() => localStorage.getItem("paymage:test-wallet")),
+  ).toBeNull();
+  await context.close();
+});
+
+test("without a relayer key the claim falls back to a wallet", async ({
+  page,
+}) => {
+  // The server under test itself, not a mock: it must hold no key.
+  const status = await page.request.get("/api/relay");
+  expect(await status.json()).toEqual({ available: false });
+  const post = await page.request.post("/api/relay", { data: {} });
+  expect(post.status()).toBe(503);
+  expect(post.headers()["content-security-policy"]).toContain(
+    "default-src 'self'",
+  );
+
+  const ledger = new Ledger();
+  await start(page, ledger);
+  await schedule(page);
+  await review(page);
+  await sign(page, "Prove and fund");
+  await page.getByText("Open payslip").click();
+  await expect(
+    page.getByRole("button", { name: "Use a fresh test address" }),
+  ).toBeEnabled();
+  await expect(page.getByText(/without a wallet/)).toHaveCount(0);
+});
+
+test("Claim all ready signs each note with the chosen wallet", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await start(page, ledger);
+  // 10 + 5 + 1: three notes.
+  await page.getByLabel("Salary").fill("16");
+  await schedule(page);
+  await review(page);
+  await sign(page, "Prove and fund");
+  await page.getByText("Open payslip").click();
+  await page.getByRole("button", { name: "Use a fresh test address" }).click();
+  const input = page.getByLabel("Stellar address");
+  await expect(input).toHaveValue(/^G/);
+  const fresh = await input.inputValue();
+  await page.getByRole("button", { name: "Claim all ready (3)" }).click();
+  for (let signed = 1; signed <= 3; signed++) {
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText(fresh);
+    await dialog.getByRole("button", { name: "Sign transaction" }).click();
+    await expect.poll(() => ledger.signers.length).toBe(signed);
+  }
+  await expect(page.getByText("Claimed", { exact: true })).toHaveCount(3);
+  expect(ledger.signers).toEqual(Array(3).fill(fresh));
+  await expect(page.getByText("All notes claimed")).toBeVisible();
+});
+
+test("the featured run keeps its claim list after RPC drops the events", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  ledger.id = BigInt(liveRun);
+  const claimed = savedRun.claims.reduce((n, c) => n + BigInt(c.amount), 0n);
+  ledger.run = {
+    employer: address(Keypair.random().publicKey()),
+    token: address(tokens.XLM),
+    notes_root: u256(1n),
+    total: i128(3_940_000_000n),
+    claimed: i128(claimed),
+    expires_at: u64(BigInt(Math.floor(Date.now() / 1000) + 86400)),
+    earn: xdr.ScVal.scvBool(false),
+    shares: i128(0n),
+    reclaimed: xdr.ScVal.scvBool(false),
+  };
+  await ledger.intercept(page.context());
+  await page.goto("/run/" + liveRun);
+  const saved = page.getByRole("link", {
+    name: "Saved record, check it on Stellar Expert",
+    exact: true,
+  });
+  await expect(saved).toHaveCount(savedRun.claims.length);
+  for (const [i, claim] of savedRun.claims.entries())
+    await expect(saved.nth(i)).toHaveAttribute(
+      "href",
+      "https://stellar.expert/explorer/testnet/tx/" + claim.hash,
+    );
+  await expect(
+    page.getByRole("link", { name: /^Funding transaction · saved record/ }),
+  ).toHaveAttribute(
+    "href",
+    "https://stellar.expert/explorer/testnet/tx/" + savedRun.fundingHash,
+  );
+  await expect(page.getByText(/Some claims are outside/)).toHaveCount(0);
+  await capture(page, "saved-record");
 });

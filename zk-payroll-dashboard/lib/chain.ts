@@ -16,9 +16,12 @@ import {
   transactionHash,
   type Wallet,
 } from "./wallet";
-import { submitAndConfirmSorobanTransaction } from "./stellar/transactions";
+import {
+  submitAndConfirmSorobanTransaction,
+  waitForSorobanTransaction,
+} from "./stellar/transactions";
 import type { Token } from "./payroll";
-import { contract } from "./config";
+import { claimVerifier, contract } from "./config";
 
 const server = new rpc.Server("https://soroban-testnet.stellar.org");
 export type Run = {
@@ -83,10 +86,35 @@ export function payout(base: boolean, destination: string) {
   ]);
 }
 
-function operation(method: string, args: xdr.ScVal[]) {
+export function operation(method: string, args: xdr.ScVal[]) {
   if (!StrKey.isValidContract(contract))
     throw Error("Invalid testnet payroll contract in lib/config.ts.");
   return new Contract(contract).call(method, ...args);
+}
+
+export type ClaimCall = {
+  run: bigint;
+  proof: string;
+  nullifier: bigint;
+  amount: bigint;
+  unlockAt: bigint;
+  payout: { base: boolean; destination: string };
+};
+
+// The arguments of claim(), for a wallet and for the relay route alike.
+export function claimArgs(claim: ClaimCall) {
+  return [
+    u64(claim.run),
+    proofVal(claim.proof),
+    u256(claim.nullifier),
+    i128(claim.amount),
+    u64(claim.unlockAt),
+    payout(claim.payout.base, claim.payout.destination),
+  ];
+}
+
+export function confirmTransaction(hash: string) {
+  return waitForSorobanTransaction(server, hash);
 }
 
 export class RunMissing extends Error {
@@ -193,6 +221,30 @@ async function retryThrottled<T>(request: () => Promise<T>) {
       await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
     }
   }
+}
+
+// false: the verifier rejected the proof. Throws when the check could not run.
+export async function verifyClaim(proof: string, inputs: bigint[]) {
+  const source = new Account(Keypair.random().publicKey(), "0");
+  const tx = builder(source)
+    .addOperation(
+      new Contract(claimVerifier).call(
+        "verify",
+        proofVal(proof),
+        xdr.ScVal.scvVec(inputs.map(u256)),
+      ),
+    )
+    .build();
+  const sim = await retryThrottled(() => server.simulateTransaction(tx));
+  // Contract errors are Groth16Error; Crypto errors are points off the curve.
+  if (
+    rpc.Api.isSimulationError(sim) &&
+    /Error\((Contract|Crypto),/.test(sim.error)
+  )
+    return false;
+  if (!rpc.Api.isSimulationSuccess(sim) || !sim.result)
+    throw Error("Could not reach the claim verifier on testnet.");
+  return scValToNative(sim.result.retval) === true;
 }
 
 // A completed scan returns the maximum event cursor for its last ledger.
