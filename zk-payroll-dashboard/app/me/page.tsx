@@ -18,6 +18,7 @@ import {
   checkDestination,
   ensureTrustline,
   freshWallet,
+  storedAddress,
   type Wallet,
 } from "@/lib/wallet";
 import {
@@ -375,6 +376,19 @@ function Payslip({
     }
   }
 
+  function newAddress() {
+    setError("");
+    try {
+      const address = storedAddress(prefix);
+      setAddresses((list) => [address, ...list]);
+      setDestination(address);
+    } catch {
+      setError(
+        "This browser couldn’t save a new key. Allow site storage or enter an address you control.",
+      );
+    }
+  }
+
   // Claims the notes one at a time and stops at the first error.
   async function claim(indexes: number[]) {
     // A relayed claim has no signer: the contract needs none.
@@ -591,20 +605,6 @@ function Payslip({
                   public.
                 </p>
               )}
-              {relay && (
-                <div className="actions">
-                  <button
-                    onClick={() => {
-                      setManual(!manual);
-                      setFresh(undefined);
-                    }}
-                  >
-                    {relaying
-                      ? "Sign with a wallet instead"
-                      : "Claim without a wallet"}
-                  </button>
-                </div>
-              )}
               {run.token === "USDC" && (
                 <>
                   <label>
@@ -651,8 +651,24 @@ function Payslip({
                     : "It signs and receives this payment."}
                 </p>
               )}
+              {relaying && run.token === "XLM" && (
+                <p>
+                  No address yet? A new one is made here and this browser stores
+                  its key. Copy the secret below before you clear browser data.
+                </p>
+              )}
               <div className="actions">
-                {relaying ? null : !fresh ? (
+                {relaying ? (
+                  // A new account has no USDC trustline, so XLM only.
+                  run.token === "XLM" && (
+                    <button
+                      className={!destination ? "primary" : undefined}
+                      onClick={newAddress}
+                    >
+                      Use a new address
+                    </button>
+                  )
+                ) : !fresh ? (
                   <button
                     className={!destination && !base ? "primary" : undefined}
                     onClick={createFresh}
@@ -672,6 +688,18 @@ function Payslip({
                 {!base && wallet && !fresh && (
                   <button onClick={() => setDestination(wallet.address)}>
                     Use my wallet address
+                  </button>
+                )}
+                {relay && (
+                  <button
+                    onClick={() => {
+                      setManual(!manual);
+                      setFresh(undefined);
+                    }}
+                  >
+                    {relaying
+                      ? "Sign with a wallet instead"
+                      : "Claim without a wallet"}
                   </button>
                 )}
               </div>
@@ -824,10 +852,10 @@ function Payslip({
       </article>
       {addresses.length > 0 && (
         <section className="panel access">
-          <h2>Fresh test addresses</h2>
+          <h2>Addresses saved in this browser</h2>
           <p>
-            Saved in this browser. Keep each secret private to control its
-            balance.
+            Keep each secret private to control its balance. The backup file
+            does not include them.
           </p>
           {addresses.map((address) => (
             <div className="row" key={address}>

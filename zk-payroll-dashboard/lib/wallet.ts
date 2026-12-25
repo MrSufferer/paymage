@@ -210,6 +210,14 @@ async function submitClassic(
     );
 }
 
+// An account for the pay itself. No Friendbot: the first transfer of 1 XLM or
+// more creates it. The secret is saved before the address is handed out.
+export function storedAddress(prefix: string) {
+  const pair = Keypair.random();
+  localStorage.setItem(prefix + pair.publicKey(), pair.secret());
+  return pair.publicKey();
+}
+
 export async function freshWallet(
   prefix: string,
   approve: Approve,

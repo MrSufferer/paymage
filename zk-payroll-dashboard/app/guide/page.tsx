@@ -71,10 +71,11 @@ export default function Guide() {
               Enter a destination address. With <b>Claim without a wallet</b>,
               that is all you need: our server and the OpenZeppelin relayer
               submit the claim and pay the fee. Otherwise choose{" "}
-              <b>Use a fresh test address</b> or connect a wallet to sign.
-              Stellar USDC accounts need a trustline. For <Mark name="Base" />{" "}
-              Base, first select <b>Base Sepolia via CCTP</b> under{" "}
-              <b>Destination network</b>.
+              <b>Use a fresh test address</b> or connect a wallet to sign. No
+              address for XLM yet? Choose <b>Use a new address</b>; this browser
+              stores its key. Stellar USDC accounts need a trustline. For{" "}
+              <Mark name="Base" /> Base, first select{" "}
+              <b>Base Sepolia via CCTP</b> under <b>Destination network</b>.
             </li>
             <li>
               Choose <b>Claim</b> beside a ready note, or <b>Claim all ready</b>

@@ -6,7 +6,7 @@ const messages = {
   bad_input:
     "The server rejected the claim request. Check the destination and try again.",
   refused:
-    "The claim was refused and nothing was paid. Refresh notes: it may already be claimed, still locked or expired.",
+    "The claim was refused and this request paid nothing. The note may already have been claimed, or be locked or expired. Refresh notes to check.",
   unavailable:
     "Claiming without a wallet isn't available right now. Sign with a wallet instead, or try again later.",
   unknown:
