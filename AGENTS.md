@@ -4,7 +4,7 @@ ZK payroll on Stellar Testnet. See [README.md](README.md) for the product and it
 
 ## Layout
 
-- `zk-payroll-dashboard/`: the Next.js app. `lib/` holds chain, payroll and proof logic, `app/` the pages, `public/zk/` the proof files.
+- `zk-payroll-dashboard/`: the Next.js app. `lib/` holds chain, payroll and proof logic, `app/` the pages and the `/api/relay` route, `public/zk/` the proof files.
 - `contracts/payroll/`: the Soroban payroll contract.
 - `circuits/src/payroll*.circom`: the payroll circuits.
 - `app/crates/payroll-prover/`, `app/crates/poseidon-wasm/`: Rust compiled to WebAssembly.
@@ -25,6 +25,8 @@ npm run build
 npm run test:e2e     # needs Chrome and a fresh build; E2E_PORT=3402 to move off port 3300
 ```
 
+`RELAYER_API_KEY` in `zk-payroll-dashboard/.env.local` is optional. It turns on claiming without a wallet. Playwright blanks it so tests cannot reach the real relayer.
+
 At the repository root, with the toolchain in `rust-toolchain.toml`:
 
 ```sh
@@ -37,4 +39,5 @@ cargo test --locked -p payroll
 - The files in `zk-payroll-dashboard/public/zk/` are pinned to the deployed verifiers. Do not regenerate or edit the circuits' proving keys, verification keys, `.r1cs` or `.wasm` without redeploying the verifiers. `npm test` checks that each proving key matches its verification key.
 - The deployed contract addresses are in `zk-payroll-dashboard/lib/config.ts` and `deployments/testnet/deployments.json`.
 - Employee secrets, note salts and payslip links are private. Never send them to a server, log them or commit them.
+- `RELAYER_API_KEY` is a server secret. Never commit it, log it or expose it to the browser. The relay route must not log claim data.
 - Browser tests intercept all external requests; keep them that way.

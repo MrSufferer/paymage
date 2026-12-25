@@ -1,22 +1,11 @@
-## Security
+# Security
 
-If you believe you have found a security vulnerability in any Nethermind-owned repository that meets [CVE's definition of a security vulnerability](https://www.cve.org/ResourcesSupport/Glossary?activeTerm=glossaryVulnerability), please report it to us as described below.
-We ask you to please not publicly disclose any details of the vulnerability until we have had an opportunity to investigate and address it.
+PayMage runs on Stellar Testnet only. The contracts are unaudited and the proving keys come from a development setup without a multi-party ceremony. Do not use it with funds that have value.
 
-## Reporting Security Issues
+## Report a problem in PayMage
 
-**Please do not report security vulnerabilities through public GitHub issues.**
+[Open an issue](https://github.com/MrSufferer/paymage/issues) that asks for a private contact. The issue is public, so leave out exploit details, secrets, API keys, employee backups and payslip links. Send the details once a maintainer has given you a private channel.
 
-Instead, please use GitHub's  [report vulnerability](https://github.com/NethermindEth/stellar-private-transactions/security/advisories/new) tool to create a draft advisory.
-Please include as much information as you can provide (listed below) to help us better understand the nature and scope of the possible issue:
+## Problems in upstream code
 
-* Type of issue.
-* Source files affected by the issue.
-* Location of source code (tag/branch/commit or direct URL).
-* Step-by-step instructions to reproduce the issue and any additional configuration that might be needed.
-* Severity of the issue.
-
-## Fixes
-
-We will release fixes for verified security vulnerabilities.
-We expect to publish vulnerabilities using GitHub [security advisories](https://github.com/NethermindEth/stellar-private-transactions/security/advisories).
+Much of this repository comes from Nethermind's [stellar-private-transactions](https://github.com/NethermindEth/stellar-private-transactions); see "Repository layout" in the [README](README.md#repository-layout). If a problem also affects that project or another dependency, report it to its maintainers. Nethermind's process is in their [security policy](https://github.com/NethermindEth/stellar-private-transactions/security/policy). Their maintainers do not handle PayMage's own code.
