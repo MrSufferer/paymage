@@ -190,6 +190,16 @@ export function prepare(
     salt: scalar(),
     unlockAt: BigInt(start + tranche * interval),
   }));
+  // Pad before the shuffle, each with its own salt: identical trailing leaves
+  // would tell every employee how many notes in the run are real.
+  while (notes.length < 32)
+    notes.push({
+      person: -1,
+      amount: 0n,
+      ownerPk: 0n,
+      salt: scalar(),
+      unlockAt: 0n,
+    });
   for (let i = notes.length - 1; i > 0; i--) {
     const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
     [notes[i], notes[j]] = [notes[j], notes[i]];
