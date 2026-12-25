@@ -63,9 +63,7 @@ export default function Home() {
     <>
       <div className="hero">
         <div>
-          <h1>
-            Pay your team without publishing who earned what
-          </h1>
+          <h1>Pay your team without publishing who earned what</h1>
           <p className="intro">
             Fund one total in <Mark name="XLM" /> XLM or <Mark name="USDC" />{" "}
             USDC. Each employee gets a private payslip and chooses where to

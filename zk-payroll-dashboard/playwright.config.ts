@@ -17,5 +17,7 @@ export default defineConfig({
     command: "npx next start -p " + port,
     url: baseURL,
     reuseExistingServer: false,
+    // An empty value beats .env.local, so tests can never reach the real relayer.
+    env: { RELAYER_API_KEY: "" },
   },
 });

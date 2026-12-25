@@ -4,10 +4,11 @@ import {
   Keypair,
   Networks,
   Operation,
+  StrKey,
   Transaction,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
-import { display, parseAmount } from "./payroll";
+import { display, parseAmount, unit, type Token } from "./payroll";
 
 export const networkPassphrase = Networks.TESTNET;
 export function transactionHash(tx: Transaction) {
@@ -69,6 +70,9 @@ async function testWallet(
   };
 }
 
+// The one connect error that checking the wallet cannot fix.
+export class NotInstalled extends Error {}
+
 export async function connect(
   test: boolean,
   approve: Approve,
@@ -91,7 +95,7 @@ export async function connect(
     ),
   ]);
   if (!isConnected)
-    throw Error(
+    throw new NotInstalled(
       "Varial (formerly Freighter) is not installed. Install it or use a test wallet.",
     );
   const { address, error } = await freighter.requestAccess();
@@ -100,7 +104,9 @@ export async function connect(
   async function requireTestnet() {
     const network = await freighter.getNetwork();
     if (network.error || network.networkPassphrase !== networkPassphrase)
-      throw Error("Varial (Freighter) is on another network. Switch it to Test Net.");
+      throw Error(
+        "Varial (Freighter) is on another network. Switch it to Test Net.",
+      );
   }
   await requireTestnet();
   return {
@@ -123,6 +129,15 @@ export async function connect(
   };
 }
 
+type Balance = {
+  asset_code?: string;
+  asset_type: string;
+  asset_issuer?: string;
+  balance: string;
+};
+const isUsdc = (b: Balance) =>
+  b.asset_code === "USDC" && b.asset_issuer === issuer;
+
 export async function account(address: string) {
   const response = await fetch(horizon + "/accounts/" + address, {
     cache: "no-store",
@@ -131,22 +146,45 @@ export async function account(address: string) {
     throw Error(
       "Could not load the Stellar testnet account. Check it is funded.",
     );
-  const data: {
-    sequence: string;
-    balances: {
-      asset_code?: string;
-      asset_type: string;
-      asset_issuer?: string;
-      balance: string;
-    }[];
-  } = await response.json();
+  const data: { sequence: string; balances: Balance[] } = await response.json();
   return {
     source: new Account(address, data.sequence),
     XLM: data.balances.find((b) => b.asset_type === "native")?.balance,
-    USDC: data.balances.find(
-      (b) => b.asset_code === "USDC" && b.asset_issuer === issuer,
-    )?.balance,
+    USDC: data.balances.find(isUsdc)?.balance,
   };
+}
+
+// Says why a transfer to this account would fail, before any proof is made.
+export async function checkDestination(
+  address: string,
+  token: Token,
+  amount: bigint,
+) {
+  // Contract addresses need neither an account nor a trustline.
+  if (!StrKey.isValidEd25519PublicKey(address)) return;
+  const response = await fetch(horizon + "/accounts/" + address, {
+    cache: "no-store",
+  });
+  if (response.status === 404) {
+    if (token === "USDC")
+      throw Error(
+        "This account doesn't exist yet. Fund it and add a Circle USDC trustline before claiming.",
+      );
+    // An XLM transfer creates the account if it covers the 1 XLM reserve.
+    if (amount < unit)
+      throw Error(
+        "This account doesn't exist yet and a note under 1 XLM can't create it. Claim a larger note first or use a funded account.",
+      );
+    return;
+  }
+  if (!response.ok)
+    throw Error("Could not check the destination account. Try again.");
+  if (token === "XLM") return;
+  const { balances }: { balances: Balance[] } = await response.json();
+  if (!balances.some(isUsdc))
+    throw Error(
+      "This account has no Circle USDC trustline. Add the trustline, then claim.",
+    );
 }
 
 export function builder(source: Account) {

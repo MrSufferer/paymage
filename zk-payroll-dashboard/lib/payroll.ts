@@ -111,7 +111,8 @@ const decimal = z
   .string()
   .regex(/^(0|[1-9]\d{0,76})$/)
   .transform(BigInt);
-const field = decimal.pipe(z.bigint().lt(modulus));
+export const field = decimal.pipe(z.bigint().lt(modulus));
+export const noteAmount = decimal.pipe(z.bigint().positive().lt(limit));
 export const secretValue = field.pipe(z.bigint().positive());
 export const runId = decimal.pipe(z.bigint().lt(1n << 64n));
 const slipSchema = z.strictObject({
@@ -122,7 +123,7 @@ const slipSchema = z.strictObject({
     .array(
       z.strictObject({
         index: z.int().min(0).max(31),
-        amount: decimal.pipe(z.bigint().positive().lt(limit)),
+        amount: noteAmount,
         unlockAt: runId,
         salt: secretValue,
       }),

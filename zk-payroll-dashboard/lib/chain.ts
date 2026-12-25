@@ -16,7 +16,10 @@ import {
   transactionHash,
   type Wallet,
 } from "./wallet";
-import { submitAndConfirmSorobanTransaction } from "./stellar/transactions";
+import {
+  submitAndConfirmSorobanTransaction,
+  waitForSorobanTransaction,
+} from "./stellar/transactions";
 import type { Token } from "./payroll";
 import { claimVerifier, contract } from "./config";
 
@@ -83,10 +86,35 @@ export function payout(base: boolean, destination: string) {
   ]);
 }
 
-function operation(method: string, args: xdr.ScVal[]) {
+export function operation(method: string, args: xdr.ScVal[]) {
   if (!StrKey.isValidContract(contract))
     throw Error("Invalid testnet payroll contract in lib/config.ts.");
   return new Contract(contract).call(method, ...args);
+}
+
+export type ClaimCall = {
+  run: bigint;
+  proof: string;
+  nullifier: bigint;
+  amount: bigint;
+  unlockAt: bigint;
+  payout: { base: boolean; destination: string };
+};
+
+// The arguments of claim(), for a wallet and for the relay route alike.
+export function claimArgs(claim: ClaimCall) {
+  return [
+    u64(claim.run),
+    proofVal(claim.proof),
+    u256(claim.nullifier),
+    i128(claim.amount),
+    u64(claim.unlockAt),
+    payout(claim.payout.base, claim.payout.destination),
+  ];
+}
+
+export function confirmTransaction(hash: string) {
+  return waitForSorobanTransaction(server, hash);
 }
 
 export class RunMissing extends Error {

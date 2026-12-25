@@ -16,6 +16,7 @@ import {
   account,
   buyUsdc,
   connect,
+  NotInstalled,
   type Approve,
   type Wallet,
 } from "@/lib/wallet";
@@ -130,7 +131,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
     try {
       await fn();
     } catch (e) {
-      setError(message(e));
+      setError(
+        message(e) +
+          (e instanceof NotInstalled
+            ? ""
+            : " Check your wallet and try again."),
+      );
     } finally {
       setBusy("");
     }
@@ -295,7 +301,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </p>
         )}
         {busy && <p role="status">{busy}</p>}
-        {error && <p role="alert">{error} Check your wallet and try again.</p>}
+        {error && <p role="alert">{error}</p>}
         {children}
       </main>
       <footer className="wrap">
