@@ -1010,6 +1010,8 @@ test("the test wallet reconnects after a reload until disconnected, without aski
   await expect(menu).toHaveCount(1);
   const address = await menu.innerText();
   await page.reload();
+  // Both connect buttons show briefly until the wallet reconnects.
+  await expect(menu).toHaveCount(1);
   await expect(menu).toHaveText(address);
   await menu.click();
   await page.getByRole("button", { name: "Disconnect" }).click();
