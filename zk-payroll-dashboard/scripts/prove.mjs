@@ -2,7 +2,7 @@ import { chromium } from "playwright";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch();
 try {
   for (const circuit of ["Fund", "Claim"]) {
     const page = await browser.newPage();
