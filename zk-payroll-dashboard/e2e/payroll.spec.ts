@@ -1255,3 +1255,23 @@ test("a backup restored while the pay code is loading still asks before replacin
   await backup.delete();
   await other.close();
 });
+
+test("a failed download of the hash module can be retried without a reload", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await ledger.intercept(page.context());
+  await page.goto("/pay");
+  await page.route("**/zk/poseidon_wasm_bg.wasm", (route) => route.abort(), {
+    times: 1,
+  });
+  await page.getByText("Add myself").click();
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "Could not create your pay code",
+  );
+  await page.getByText("Add myself").click();
+  await expect(page.getByLabel("Pay code", { exact: true })).toHaveValue(
+    /^pm1/,
+  );
+  await expect(page.locator("main [role=alert]")).toHaveCount(0);
+});

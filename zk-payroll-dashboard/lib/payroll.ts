@@ -170,10 +170,15 @@ type Zk = typeof import("../public/zk/notes.js");
 let loading: Promise<Zk> | undefined;
 export async function hashes(): Promise<Zk> {
   const url = "/zk/notes.js";
-  loading ??= import(/* webpackIgnore: true */ url).then(async (zk) => {
-    await zk.ready();
-    return zk;
-  });
+  loading ??= import(/* webpackIgnore: true */ url)
+    .then(async (zk) => {
+      await zk.ready();
+      return zk;
+    })
+    .catch((error) => {
+      loading = undefined; // let the next call try again
+      throw error;
+    });
   return loading;
 }
 
