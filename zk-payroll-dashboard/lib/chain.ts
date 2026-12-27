@@ -165,14 +165,18 @@ export async function fundingId(
   return read("run_id", address(employer), u256(root));
 }
 
+type SubmitSteps = {
+  beforeSign?: (hash: string, maxTime?: string) => void;
+  onRejected?: () => void;
+  onSigned?: (hash: string) => void;
+};
+
 export async function submit(
   wallet: Wallet,
   method: string,
   args: xdr.ScVal[],
   summary: string,
-  beforeSign?: (hash: string, maxTime?: string) => void,
-  onRejected?: () => void,
-  onSigned?: (hash: string) => void,
+  { beforeSign, onRejected, onSigned }: SubmitSteps = {},
 ) {
   const { source } = await account(wallet.address);
   const tx = builder(source).addOperation(operation(method, args)).build();

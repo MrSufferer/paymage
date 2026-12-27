@@ -293,20 +293,22 @@ export default function Pay() {
             " Claims require confirmed funding. Expires " +
             date(expires) +
             ".",
-          (hash, maxTime) => {
-            pending = {
-              ...entry,
-              hash,
-              pending: { ...entry.pending, maxTime },
-            };
-            save(pending);
-            setBusy("signature");
+          {
+            beforeSign: (hash, maxTime) => {
+              pending = {
+                ...entry,
+                hash,
+                pending: { ...entry.pending, maxTime },
+              };
+              save(pending);
+              setBusy("signature");
+            },
+            onRejected: () => {
+              if (pending) discard(pending);
+              pending = undefined;
+            },
+            onSigned: () => setBusy("ledger"),
           },
-          () => {
-            if (pending) discard(pending);
-            pending = undefined;
-          },
-          () => setBusy("ledger"),
         );
         save({ ...entry, hash, pending: undefined });
       } catch (error) {

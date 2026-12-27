@@ -485,12 +485,13 @@ function Payslip({
               (base ? "Base Sepolia via CCTP" : "Stellar Testnet") +
               "\n" +
               to,
-            () => setBusy("signature"),
-            undefined,
-            (hash) => {
-              saveBurn(hash);
-              sent = true;
-              setBusy("ledger");
+            {
+              beforeSign: () => setBusy("signature"),
+              onSigned: (hash) => {
+                saveBurn(hash);
+                sent = true;
+                setBusy("ledger");
+              },
             },
           ).catch(forgetFailedBurn));
         }
