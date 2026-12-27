@@ -5,3 +5,11 @@ export const date = (seconds: bigint) =>
     dateStyle: "medium",
     timeStyle: "medium",
   });
+// Time left in seconds, in its two largest units.
+export function countdown(left: bigint) {
+  const days = left / 86400n;
+  const hours = left / 3600n;
+  if (days) return days + "d " + (hours % 24n) + "h";
+  if (hours) return hours + "h " + ((left / 60n) % 60n) + "m";
+  return left / 60n + "m " + (left % 60n) + "s";
+}
