@@ -11,78 +11,28 @@ import { Mark } from "@/components/mark";
 import { Burn } from "@/components/burn";
 import { IncomeProof } from "@/components/income-proof";
 import { contract } from "@/lib/config";
+import { claimNote, openPayslip, type OpenPayslip } from "@/lib/claim";
 import {
-  checkDestination,
   ensureTrustline,
   freshWallet,
   storedAddress,
   type Wallet,
 } from "@/lib/wallet";
-import {
-  runHistory,
-  getRun,
-  claimArgs,
-  payout,
-  read,
-  submit,
-  u64,
-  u256,
-  type Claim,
-  type Run,
-} from "@/lib/chain";
-import { RelayError, relayAvailable, relayClaim } from "@/lib/relay";
-import { TransactionFailed } from "@/lib/stellar/transactions";
+import { runHistory, type Claim } from "@/lib/chain";
+import { RelayError, relayAvailable } from "@/lib/relay";
 import {
   display,
-  hashes,
-  parseSlip,
   employeeKey,
   identity,
   localIdentity,
   type Identity,
-  prove,
-  validate,
-  type Slip,
 } from "@/lib/payroll";
-
-type Checked = {
-  slip: Slip;
-  run: Run;
-  nullifiers: bigint[];
-  spent: boolean[];
-  burns: Record<string, string>;
-};
-
-async function openSlip(hash: string, secret: bigint): Promise<Checked> {
-  const slip = parseSlip(hash, contract);
-  const run = await getRun(slip.run);
-  const nullifiers = validate(
-    await hashes(),
-    slip,
-    secret,
-    run.notes_root,
-    run.token,
-  );
-  const spent: boolean[] = [];
-  for (const n of nullifiers)
-    spent.push(await read("is_spent", u64(slip.run), u256(n)));
-  const burns: Record<string, string> = {};
-  if (run.token === "USDC" && spent.some(Boolean)) {
-    for (const n of nullifiers) {
-      const saved = localStorage.getItem(
-        "burn:" + contract + ":" + slip.run + ":" + n,
-      );
-      if (saved) burns[String(n)] = saved;
-    }
-  }
-  return { slip, run, nullifiers, spent, burns };
-}
 
 export default function Me() {
   const { approve } = useWallet();
   const [person, setPerson] = useState<Identity>();
   const [hash, setHash] = useState("");
-  const [info, setInfo] = useState<Checked>();
+  const [info, setInfo] = useState<OpenPayslip>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -108,7 +58,7 @@ export default function Me() {
   useEffect(() => {
     if (!hash || !person) return;
     let current = true;
-    openSlip(hash, person.secret)
+    openPayslip(hash, person.secret)
       .then((data) => {
         if (current) setInfo(data);
       })
@@ -287,10 +237,10 @@ export default function Me() {
 }
 
 // A slow or unavailable event scan must not block claims on other notes.
-function useClaimHistory(info: Checked) {
+function useClaimHistory(info: OpenPayslip) {
   const [claims, setClaims] = useState<Claim[]>([]);
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ checked: Checked; failed: boolean }>();
+  const [result, setResult] = useState<{ checked: OpenPayslip; failed: boolean }>();
   useEffect(() => {
     if (info.run.token !== "USDC" || !info.spent.some(Boolean)) return;
     let current = true;
@@ -326,7 +276,7 @@ function Payslip({
   reload,
   loading,
 }: {
-  info: Checked;
+  info: OpenPayslip;
   secret: bigint;
   reload: () => void;
   loading: boolean;
@@ -349,7 +299,7 @@ function Payslip({
   const [error, setError] = useState("");
   const [claimAmount, setClaimAmount] = useState("");
   const [receipts, setReceipts] = useState<Record<number, string>>({});
-  const [uncertain, setUncertain] = useState<Checked>();
+  const [uncertain, setUncertain] = useState<OpenPayslip>();
   const status = useRef<HTMLDivElement>(null);
   const [relay, setRelay] = useState<boolean>();
   const [manual, setManual] = useState(false);
@@ -404,95 +354,24 @@ function Payslip({
     let claimed = 0;
     setError("");
     try {
-      const to = destination.trim();
+      const to = { base, destination: destination.trim() };
       for (const i of indexes) {
-        const note = slip.notes[i];
-        const nullifier = nullifiers[i];
         sent = false;
         setClaimAmount(
           (indexes.length > 1
             ? "Note " + (claimed + 1) + " of " + indexes.length + " · "
             : "") +
-            display(note.amount) +
+            display(slip.notes[i].amount) +
             " " +
             run.token,
         );
         setBusy("Checking destination…");
-        const recipient = payout(base, to);
         if (fresh && !base && run.token === "USDC")
           await ensureTrustline(fresh);
-        if (!base) await checkDestination(to, run.token, note.amount);
-        const payoutHash = await read("payout_hash", u64(slip.run), recipient);
-        const path = (await hashes()).tree(slip.leaves, note.index);
-        setBusy("proof");
-        const proof = await prove("Claim", {
-          ...path,
-          amount: note.amount,
-          unlockAt: note.unlockAt,
-          salt: note.salt,
-          secret,
-          nullifier,
-          payoutHash,
+        const hash = await claimNote(info, i, secret, to, signer, (stage) => {
+          sent = stage === "ledger";
+          setBusy(stage);
         });
-        const request = {
-          run: slip.run,
-          proof,
-          nullifier,
-          amount: note.amount,
-          unlockAt: note.unlockAt,
-          payout: { base, destination: to },
-        };
-        const burnKey = "burn:" + contract + ":" + slip.run + ":" + nullifier;
-        const earlierBurn = localStorage.getItem(burnKey);
-        let burnSaved = false;
-        // Saved before confirmation: a lost answer must not lose the hash.
-        const saveBurn = (hash: string) => {
-          if (!base) return;
-          localStorage.setItem(burnKey, hash);
-          burnSaved = true;
-        };
-        const forgetFailedBurn = (error: unknown) => {
-          const failed =
-            error instanceof TransactionFailed ||
-            (error instanceof RelayError && error.kind === "refused");
-          // An earlier burn with a lost answer may still have landed.
-          if (burnSaved && failed) {
-            if (earlierBurn) localStorage.setItem(burnKey, earlierBurn);
-            else localStorage.removeItem(burnKey);
-          }
-          throw error;
-        };
-        let hash: string;
-        if (!signer) {
-          setBusy("ledger");
-          hash = await relayClaim(request, saveBurn).catch(forgetFailedBurn);
-        } else {
-          setBusy("prepare");
-          ({ hash } = await submit(
-            signer,
-            "claim",
-            claimArgs(request),
-            "Claim " +
-              display(note.amount) +
-              " " +
-              run.token +
-              " from run #" +
-              slip.run +
-              " to " +
-              (base ? "Base Sepolia via CCTP" : "Stellar Testnet") +
-              "\n" +
-              to,
-            {
-              beforeSign: () => setBusy("signature"),
-              onSigned: (hash) => {
-                saveBurn(hash);
-                sent = true;
-                setBusy("ledger");
-              },
-            },
-          ).catch(forgetFailedBurn));
-        }
-        if (!base) localStorage.removeItem(burnKey);
         setReceipts((previous) => ({ ...previous, [i]: hash }));
         claimed++;
       }

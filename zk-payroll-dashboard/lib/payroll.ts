@@ -260,3 +260,23 @@ export function prove(circuit: "Fund" | "Claim", inputs: object) {
     worker.postMessage({ circuit, inputs });
   });
 }
+
+// payoutHash decides what the proof is good for: a payout or an income proof.
+export async function proveClaim(
+  slip: Slip,
+  { index, amount, unlockAt, salt }: Slip["notes"][number],
+  secret: bigint,
+  nullifier: bigint,
+  payoutHash: bigint,
+) {
+  const path = (await hashes()).tree(slip.leaves, index);
+  return prove("Claim", {
+    ...path,
+    amount,
+    unlockAt,
+    salt,
+    secret,
+    nullifier,
+    payoutHash,
+  });
+}
