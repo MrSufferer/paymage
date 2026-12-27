@@ -357,6 +357,8 @@ function Payslip({
   const [relay, setRelay] = useState<boolean>();
   const [manual, setManual] = useState(false);
   const relaying = !!relay && !manual;
+  // Neither route is offered until the relayer check is back.
+  const signing = relay !== undefined && !relaying;
   useEffect(() => {
     relayAvailable().then(setRelay);
   }, []);
@@ -648,13 +650,13 @@ function Payslip({
                   ) : (
                     <p>
                       The receiving account needs a Circle USDC trustline.
-                      {!relaying &&
+                      {signing &&
                         " A fresh address may ask you to sign for one."}
                     </p>
                   )}
                 </>
               )}
-              {!relaying && (
+              {signing && (
                 <p>
                   A fresh test address reduces reuse. Friendbot funds it and
                   this browser stores its key.{" "}
@@ -670,24 +672,24 @@ function Payslip({
                 </p>
               )}
               <div className="actions">
-                {relaying ? (
-                  // A new account has no USDC trustline, so XLM only.
-                  run.token === "XLM" && (
-                    <button
-                      className={!destination ? "primary" : undefined}
-                      onClick={newAddress}
-                    >
-                      Use a new address
-                    </button>
-                  )
-                ) : !fresh ? (
+                {/* A new account has no USDC trustline, so XLM only. */}
+                {relaying && run.token === "XLM" && (
+                  <button
+                    className={!destination ? "primary" : undefined}
+                    onClick={newAddress}
+                  >
+                    Use a new address
+                  </button>
+                )}
+                {signing && !fresh && (
                   <button
                     className={!destination && !base ? "primary" : undefined}
                     onClick={createFresh}
                   >
                     Use a fresh test address
                   </button>
-                ) : (
+                )}
+                {signing && fresh && (
                   <button
                     onClick={() => {
                       setFresh(undefined);
@@ -724,20 +726,23 @@ function Payslip({
                   onChange={(e) => setDestination(e.target.value)}
                 />
               </label>
-              {relaying ? null : signer ? (
+              {signing && signer && (
                 <p>
                   Signing with <code>{signer.address}</code>
                 </p>
-              ) : (
+              )}
+              {signing && !signer && (
                 <p>
                   Choose a fresh test address or connect a wallet above to sign.
                 </p>
               )}
-              <p className="privacy">
-                {relaying
-                  ? "Claim amounts and destinations are public. Timing and reused addresses can link claims."
-                  : "Claim amounts, destinations and signing wallets are public. Timing and reused wallets can link claims."}
-              </p>
+              {relay !== undefined && (
+                <p className="privacy">
+                  {relaying
+                    ? "Claim amounts and destinations are public. Timing and reused addresses can link claims."
+                    : "Claim amounts, destinations and signing wallets are public. Timing and reused wallets can link claims."}
+                </p>
+              )}
             </fieldset>
           )}
           <section>

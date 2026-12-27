@@ -1338,3 +1338,32 @@ test("a failed burn leaves no hash behind for a later Stellar claim", async ({
   ).toBeVisible();
   await expect(page.locator(".burn")).toHaveCount(0);
 });
+
+test("wallet signing options wait for the relayer check", async ({ page }) => {
+  const ledger = new Ledger();
+  ledger.relay = [];
+  await start(page, ledger);
+  await schedule(page);
+  await review(page);
+  await sign(page, "Prove and fund");
+  let release!: () => void;
+  const checked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/relay", async (route) => {
+    await checked;
+    await route.fallback();
+  });
+  await page.getByText("Open payslip").click();
+  await expect(page.getByText("Ready", { exact: true })).toBeVisible();
+  const fresh = page.getByRole("button", { name: "Use a fresh test address" });
+  await expect(fresh).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Claim", exact: true }),
+  ).toBeDisabled();
+  release();
+  await expect(page.getByText(/Claim without a wallet\./)).toBeVisible();
+  await expect(fresh).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign with a wallet instead" }).click();
+  await expect(fresh).toBeVisible();
+});
