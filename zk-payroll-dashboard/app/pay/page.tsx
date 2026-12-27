@@ -1,17 +1,15 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Explorer, RunNumber } from "@/components/explorer";
-import { Plus, Trash2, ArrowRight, Check, UserPlus } from "lucide-react";
-import { Mark } from "@/components/mark";
-import { TeamImport } from "@/components/team-import";
-import { Schedule, recordedSchedule } from "@/components/schedule";
+import { ArrowRight, Check } from "lucide-react";
+import { PeopleStep, blankPerson } from "@/components/people-step";
 import { Progress } from "@/components/progress";
-import { validatePerson } from "@/lib/team";
-import { CopyButton } from "@/components/copy-button";
+import { RunTotal } from "@/components/run-total";
+import { SavedRun } from "@/components/saved-run";
+import { Schedule } from "@/components/schedule";
+import { ScheduleStep } from "@/components/schedule-step";
 import { useHydrated } from "@/components/hooks";
 import { useWallet } from "@/components/shell";
-import { date, message } from "@/lib/format";
-import { display, localIdentity, now, type Token } from "@/lib/payroll";
+import { message } from "@/lib/format";
 import {
   depositOf,
   failedMessage,
@@ -26,10 +24,11 @@ import {
   type Entry,
   type FundingForm,
 } from "@/lib/journal";
+import { display, localIdentity, now } from "@/lib/payroll";
+import { validatePerson } from "@/lib/team";
 
-const blank = { name: "", code: "", salary: "" };
 const blankForm: FundingForm = {
-  people: [blank],
+  people: [blankPerson],
   token: "XLM",
   count: "1",
   interval: "5",
@@ -42,7 +41,7 @@ const blankForm: FundingForm = {
 export default function Pay() {
   const { wallet, refresh } = useWallet();
   const [form, setForm] = useState(blankForm);
-  const { people, token, count, interval, days, expiry, earn, myCode } = form;
+  const { people, token, earn } = form;
   const update = (patch: Partial<FundingForm>) =>
     setForm((current) => ({ ...current, ...patch }));
   const [busy, setBusy] = useState("");
@@ -58,7 +57,6 @@ export default function Pay() {
   const [confirmed, setConfirmed] = useState("");
   const steps = ["People", "Schedule", "Review"];
   const existing = saved ?? (hydrated ? entries() : []);
-  const team = people.filter((p) => p.name || p.code || p.salary);
   const plan = planNotes(form);
 
   const deposit = depositOf(plan.total, earn);
@@ -156,7 +154,7 @@ export default function Pay() {
         myCode: code,
         people:
           index < 0
-            ? [...people, { ...blank, code }]
+            ? [...people, { ...blankPerson, code }]
             : people.map((p, i) => (i === index ? { ...p, code } : p)),
       });
     } catch {
@@ -186,7 +184,7 @@ export default function Pay() {
         setBusy,
       );
       if (uncertain && !(await check(entry))) return;
-      update({ people: [blank] });
+      update({ people: [blankPerson] });
       setStage(0);
       setConfirmed(entry.run);
       requestAnimationFrame(() =>
@@ -217,6 +215,27 @@ export default function Pay() {
       )
     );
   });
+
+  async function checkSaved(entry: Entry) {
+    setError("");
+    setBusy("Checking run…");
+    if (await check(entry)) {
+      if (pending?.run === entry.run && stage === 2) {
+        update({ people: [blankPerson] });
+        setStage(0);
+      }
+      setConfirmed(entry.run);
+      refresh();
+    }
+    setBusy("");
+  }
+
+  async function removeExpired(entry: Entry) {
+    setBusy("Checking expiry…");
+    await check(entry, true);
+    setBusy("");
+  }
+
   return (
     <>
       <div className="page-title">
@@ -236,122 +255,16 @@ export default function Pay() {
         .toSorted(
           (a, b) => Number(b.run === confirmed) - Number(a.run === confirmed),
         )
-        .map((entry) => {
-          const recorded = !entry.pending && recordedSchedule(entry);
-          return (
-            <section
-              className="panel saved"
-              key={entry.run}
-              id={"saved-" + entry.run}
-              tabIndex={-1}
-            >
-              <div className="row">
-                <div className="actions">
-                  <RunNumber id={entry.run} />
-                </div>
-                {entry.pending ? (
-                  <span className="tag wait">
-                    {expired.includes(entry.run)
-                      ? "Funding expired"
-                      : "Awaiting funding"}
-                  </span>
-                ) : (
-                  <span className="tag">
-                    Funded {recorded && "· " + recorded.total}
-                  </span>
-                )}
-              </div>
-              {entry.pending ? (
-                <>
-                  <p>
-                    Check Stellar before retrying. This browser has saved the
-                    payslips.
-                  </p>
-                  <div className="actions">
-                    <button
-                      disabled={!!busy}
-                      onClick={async () => {
-                        setError("");
-                        setBusy("Checking run…");
-                        if (await check(entry)) {
-                          if (pending?.run === entry.run && stage === 2) {
-                            update({ people: [blank] });
-                            setStage(0);
-                          }
-                          setConfirmed(entry.run);
-                          refresh();
-                        }
-                        setBusy("");
-                      }}
-                    >
-                      Check run
-                    </button>
-                    {expired.includes(entry.run) && (
-                      <button
-                        disabled={!!busy}
-                        onClick={async () => {
-                          setBusy("Checking expiry…");
-                          await check(entry, true);
-                          setBusy("");
-                        }}
-                      >
-                        Remove expired entry and restore form
-                      </button>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="seam" />
-                  <div className="row">
-                    <h2>Private payslips</h2>
-                    {entry.hash && (
-                      <Explorer value={entry.hash}>
-                        Funding transaction
-                      </Explorer>
-                    )}
-                  </div>
-                  <p>
-                    Send each link privately to its owner. These links are saved
-                    in this browser.
-                  </p>
-                  {entry.slips.map(({ name, data, mine }, i) => {
-                    const url = location.origin + "/me" + data;
-                    return (
-                      <div className="delivery" key={i}>
-                        <div className="row">
-                          <b>{name}</b>
-                          <div className="actions">
-                            <a
-                              className={mine ? "button primary" : undefined}
-                              href={url}
-                            >
-                              {mine ? "Open my payslip" : "Open payslip"}
-                            </a>
-                            <CopyButton value={url} label="Copy link" />
-                          </div>
-                        </div>
-                        {recorded && (
-                          <details>
-                            <summary>Recorded unlocks</summary>
-                            {recorded.notes[i].map((note) => (
-                              <div className="amount-line" key={note.index}>
-                                <span>{date(note.unlockAt)}</span>
-                                <b>
-                                  {display(note.amount)} {entry.token}
-                                </b>
-                              </div>
-                            ))}
-                          </details>
-                        )}
-                      </div>
-                    );
-                  })}
-                </>
-              )}
-            </section>
-          );
-        })}
+        .map((entry) => (
+          <SavedRun
+            key={entry.run}
+            entry={entry}
+            expired={expired.includes(entry.run)}
+            disabled={!!busy}
+            onCheck={() => checkSaved(entry)}
+            onRemove={() => removeExpired(entry)}
+          />
+        ))}
       <form
         className="grid payroll"
         onSubmit={(e) => {
@@ -383,189 +296,14 @@ export default function Pay() {
               }
             </h2>
             {stage === 0 && (
-              <>
-                <p>
-                  Ask each person to use Copy pay code on Get paid. To try both
-                  roles in this browser, add yourself.
-                </p>
-                <div className="row team-tools">
-                  <label>
-                    Token
-                    <span className="token-select">
-                      <Mark name={token} />
-                      <select
-                        value={token}
-                        onChange={(e) => {
-                          update({
-                            token: e.target.value as Token,
-                            earn: false,
-                          });
-                        }}
-                      >
-                        <option>XLM</option>
-                        <option value="USDC">Circle USDC</option>
-                      </select>
-                    </span>
-                  </label>
-                  <div className="actions">
-                    <button
-                      type="button"
-                      disabled={
-                        team.length >= 32 ||
-                        people.some((p) => !!myCode && p.code === myCode)
-                      }
-                      onClick={addMyself}
-                    >
-                      <UserPlus /> Add myself
-                    </button>
-                    <TeamImport
-                      token={token}
-                      capacity={32 - team.length}
-                      onAdd={(rows) => update({ people: [...team, ...rows] })}
-                    />
-                  </div>
-                </div>
-                {token === "USDC" && (
-                  <p>
-                    Open the test wallet menu and choose Swap XLM for USDC to
-                    get test funds.
-                  </p>
-                )}
-                {people.map((person, i) => (
-                  <div className="person" key={i}>
-                    {(["name", "code", "salary"] as const).map((key) => (
-                      <label key={key}>
-                        {key === "code"
-                          ? "Pay code"
-                          : key === "salary"
-                            ? "Salary"
-                            : "Name"}
-                        <span className="entry">
-                          <input
-                            required
-                            maxLength={key === "name" ? 80 : 90}
-                            inputMode={key === "salary" ? "decimal" : "text"}
-                            value={person[key]}
-                            placeholder={
-                              key === "name"
-                                ? "Full name"
-                                : key === "code"
-                                  ? "pm1…"
-                                  : "0.00"
-                            }
-                            onChange={(e) =>
-                              update({
-                                people: people.map((row, j) =>
-                                  i === j
-                                    ? { ...row, [key]: e.target.value }
-                                    : row,
-                                ),
-                              })
-                            }
-                          />
-                          {key === "salary" && (
-                            <span aria-hidden="true">{token}</span>
-                          )}
-                        </span>
-                      </label>
-                    ))}
-                    {people.length > 1 && (
-                      <button
-                        type="button"
-                        aria-label={"Remove person " + (i + 1)}
-                        onClick={() =>
-                          update({ people: people.filter((_, j) => j !== i) })
-                        }
-                      >
-                        <Trash2 />
-                      </button>
-                    )}
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="quiet"
-                  disabled={people.length >= 32}
-                  onClick={() => update({ people: [...people, blank] })}
-                >
-                  <Plus /> Add person
-                </button>
-              </>
+              <PeopleStep form={form} update={update} onAddMyself={addMyself} />
             )}
             {stage === 1 && (
-              <>
-                <p>
-                  Tranches divide each salary into payments, one per interval.
-                  Allow at least 31 days for expiry.
-                </p>
-                <div className="fields">
-                  <label>
-                    Unlock tranches
-                    <input
-                      type="number"
-                      min="1"
-                      max="32"
-                      required
-                      value={count}
-                      onChange={(e) => update({ count: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Interval
-                    <input
-                      type="number"
-                      min="1"
-                      max="5256000"
-                      required
-                      value={interval}
-                      onChange={(e) => update({ interval: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Unit
-                    <select
-                      value={days ? "Days" : "Minutes"}
-                      onChange={(e) =>
-                        update({ days: e.target.value === "Days" })
-                      }
-                    >
-                      <option>Minutes</option>
-                      <option>Days</option>
-                    </select>
-                  </label>
-                  <label>
-                    Expires in days
-                    <input
-                      type="number"
-                      min="31"
-                      max="3650"
-                      required
-                      value={expiry}
-                      onChange={(e) => update({ expiry: e.target.value })}
-                    />
-                  </label>
-                </div>
-                {token === "XLM" && (
-                  <>
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={earn}
-                        onChange={(e) => update({ earn: e.target.checked })}
-                      />
-                      <Mark name="Blend" /> Earn yield with Blend while locked
-                    </label>
-                    <small>
-                      Blend adds a 0.0001 XLM rounding buffer. Pool losses can
-                      reduce payouts. Any leftover buffer and yield return to
-                      you on reclaim.
-                    </small>
-                  </>
-                )}
-                {scheduleError && !error && (
-                  <p className="warning">{scheduleError}</p>
-                )}
-              </>
+              <ScheduleStep
+                form={form}
+                update={update}
+                warning={error ? "" : scheduleError}
+              />
             )}
             {stage === 2 && (
               <>
@@ -601,50 +339,7 @@ export default function Pay() {
           </div>
         </fieldset>
         <div className="checkout">
-          <aside className="panel">
-            <h2>Run total</h2>
-            <div className="amount-line">
-              <span>Payroll</span>
-              <b>
-                {plan.parts ? display(plan.total) + " " + token : "Pending"}
-              </b>
-            </div>
-            {earn && (
-              <div className="amount-line">
-                <span>Blend buffer</span>
-                <b>0.0001 XLM</b>
-              </div>
-            )}
-            <div className="amount-line">
-              <span>Network fees</span>
-              <b>Extra in XLM</b>
-            </div>
-            <div className="seam" />
-            <div className="debit-total">
-              {plan.parts
-                ? "Wallet pays " + display(deposit) + " " + token + " plus fees"
-                : "Enter salaries to see the debit"}
-            </div>
-            <div className="meter" aria-hidden="true">
-              {Array.from({ length: 32 }, (_, i) => (
-                <i
-                  key={i}
-                  className={i < (plan.parts?.length ?? 0) ? "used" : ""}
-                />
-              ))}
-            </div>
-            <b aria-live="polite">{plan.parts?.length ?? "—"} of 32 notes</b>
-            {plan.parts ? (
-              <p>
-                {plan.standard
-                  ? "Standard amounts help different claims look alike."
-                  : "Using exact tranche amounts. Distinctive amounts may identify someone."}
-              </p>
-            ) : (
-              people.every((p) => p.salary) && (
-                <p className="warning">{plan.error}</p>
-              )
-            )}
+          <RunTotal form={form} plan={plan}>
             {stage === 2 && (
               <>
                 <p>
@@ -657,7 +352,7 @@ export default function Pay() {
                 )}
               </>
             )}
-          </aside>
+          </RunTotal>
           <div className="dock">
             <Progress
               busy={busy}
