@@ -67,8 +67,8 @@ export default function Home() {
           <h1>Pay your team without publishing who earned what</h1>
           <p className="intro">
             Fund one total in <Mark name="XLM" /> XLM or <Mark name="USDC" />{" "}
-            USDC. Each employee gets a private payslip and chooses where to
-            claim.
+            USDC. Each employee can claim from a private payslip without a
+            wallet, and show a landlord or bank what the run allocated to them.
           </p>
           <div className="actions">
             <Link className="button primary" href="/pay">
