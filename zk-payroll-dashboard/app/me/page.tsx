@@ -140,9 +140,11 @@ export default function Me() {
       const backup = JSON.parse(await selected.text());
       const next = await identity(backup.secret);
       if (backup.code !== next.code) throw Error();
+      // Not the loaded identity: it may be missing while a secret is stored.
+      const saved = localStorage.getItem(employeeKey);
       if (
-        person &&
-        person.code !== next.code &&
+        saved &&
+        saved !== String(next.secret) &&
         !(await approve(
           "Replace the current pay code?",
           "Back it up first to keep access to its payslips.",

@@ -1218,3 +1218,40 @@ test("the featured run keeps its claim list after RPC drops the events", async (
   await expect(page.getByText(/Some claims are outside/)).toHaveCount(0);
   await capture(page, "saved-record");
 });
+
+test("a backup restored while the pay code is loading still asks before replacing it", async ({
+  page,
+  browser,
+}) => {
+  const ledger = new Ledger();
+  await ledger.intercept(page.context());
+  const other = await browser.newContext({ serviceWorkers: "block" });
+  await ledger.intercept(other);
+  const source = await other.newPage();
+  await source.goto("/me");
+  await expect(source.locator(".paycode")).toBeVisible();
+  const download = source.waitForEvent("download");
+  await source.getByText("Back up", { exact: true }).click();
+  const backup = await download;
+
+  await page.goto("/me");
+  const code = await page.locator(".paycode").innerText();
+  let release!: () => void;
+  const loaded = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/zk/poseidon_wasm_bg.wasm", async (route) => {
+    await loaded;
+    await route.fallback();
+  });
+  await page.reload();
+  await page.getByLabel("Backup file").setInputFiles(await backup.path());
+  await expect(page.locator(".paycode")).toHaveCount(0);
+  release();
+  await page.getByRole("dialog").getByText("Reject").click();
+  await expect(page.locator(".paycode")).toHaveText(code);
+  await page.reload();
+  await expect(page.locator(".paycode")).toHaveText(code);
+  await backup.delete();
+  await other.close();
+});
