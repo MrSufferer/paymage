@@ -6,21 +6,24 @@ PayMage lets teams pay employees and contractors in XLM or Circle USDC on Stella
 
 ## Built during Full Orbit
 
-PayMage existed before Full Orbit. The last commit from before the event is [`24d460f`](https://github.com/MrSufferer/paymage/commit/24d460f8befaa5a3d0ec863599fda738f6cf591f), dated 1 September 2026. At that point an admin set an employee root and a budget cap, then submitted payroll in batches. The dashboard had a login, a server proving route and a mock prover. The first commit after it is dated 23 December 2026. [Compare that commit with `main`](https://github.com/MrSufferer/paymage/compare/24d460f8befaa5a3d0ec863599fda738f6cf591f...main) to see the changes.
+PayMage existed before Full Orbit. The last commit from before the event is [`24d460f`](https://github.com/MrSufferer/paymage/commit/24d460f8befaa5a3d0ec863599fda738f6cf591f), dated 1 September 2026. At that point an admin submitted payroll in batches, and the dashboard had a login, a server proving route and a mock prover. The first commit after it is dated 23 December 2026. [Compare the two](https://github.com/MrSufferer/paymage/compare/24d460f8befaa5a3d0ec863599fda738f6cf591f...main).
 
 | Built since `24d460f` | Where to check |
 | --- | --- |
-| New payroll contract: any employer can fund a run without an admin, notes unlock at set times, and unclaimed funds can go back to the employer after expiry | [`130bced`](https://github.com/MrSufferer/paymage/commit/130bced) |
-| `PayrollFund` and `PayrollClaim` circuits replace the batch and withdrawal circuits, with a new testnet deployment | [`1747888`](https://github.com/MrSufferer/paymage/commit/1747888), [`7036eed`](https://github.com/MrSufferer/paymage/commit/7036eed) |
+| New payroll contract: any employer can fund a run, notes unlock at set times, unclaimed funds can be reclaimed | [`130bced`](https://github.com/MrSufferer/paymage/commit/130bced) |
+| New `PayrollFund` and `PayrollClaim` circuits and testnet deployment | [`1747888`](https://github.com/MrSufferer/paymage/commit/1747888), [`7036eed`](https://github.com/MrSufferer/paymage/commit/7036eed) |
 | Base Sepolia payouts through Circle CCTP, and optional Blend yield | [`0bad138`](https://github.com/MrSufferer/paymage/commit/0bad138) |
-| Pay codes, exact tranches and private payslips carried in the URL fragment | [`2c767c9`](https://github.com/MrSufferer/paymage/commit/2c767c9) |
-| All proving moved into a browser Web Worker; the server proving route, mock prover and login removed | [`5399d59`](https://github.com/MrSufferer/paymage/commit/5399d59), [`5ea7559`](https://github.com/MrSufferer/paymage/commit/5ea7559) |
-| New **Pay a team**, **Get paid** and public run pages, a browser test wallet and an XLM to USDC swap | [`064b19c`](https://github.com/MrSufferer/paymage/commit/064b19c), [`d2b3379`](https://github.com/MrSufferer/paymage/commit/d2b3379) |
+| Pay codes, tranches and private payslip links | [`2c767c9`](https://github.com/MrSufferer/paymage/commit/2c767c9) |
+| Proving moved into the browser; server prover, mock prover and login removed | [`5399d59`](https://github.com/MrSufferer/paymage/commit/5399d59), [`5ea7559`](https://github.com/MrSufferer/paymage/commit/5ea7559) |
+| New app pages, browser test wallet and XLM to USDC swap | [`064b19c`](https://github.com/MrSufferer/paymage/commit/064b19c), [`d2b3379`](https://github.com/MrSufferer/paymage/commit/d2b3379) |
 | Team CSV paste, schedule review, claim receipts, walkthrough and guide | [`425350e`](https://github.com/MrSufferer/paymage/commit/425350e), [`a52acde`](https://github.com/MrSufferer/paymage/commit/a52acde), [`57fe2a2`](https://github.com/MrSufferer/paymage/commit/57fe2a2) |
 | Next.js 16, React 19 and Stellar SDK 17 | [`9405cf4`](https://github.com/MrSufferer/paymage/commit/9405cf4) |
-| Browser tests with real proofs against a mocked network, and Rust tests against the real verifiers | [`429964a`](https://github.com/MrSufferer/paymage/commit/429964a), [`4a0b755`](https://github.com/MrSufferer/paymage/commit/4a0b755) |
+| Browser tests with real proofs, and Rust tests against the real verifiers | [`429964a`](https://github.com/MrSufferer/paymage/commit/429964a), [`4a0b755`](https://github.com/MrSufferer/paymage/commit/4a0b755) |
 | [Income proof](#income-proof) links and the `/verify` page | [`bfa74d7`](https://github.com/MrSufferer/paymage/commit/bfa74d7) |
-| [Claim without a wallet](#claim-without-a-wallet) through OpenZeppelin Channels, and **Claim all ready** | [`bbc1e0f`](https://github.com/MrSufferer/paymage/commit/bbc1e0f), [`d94860f`](https://github.com/MrSufferer/paymage/commit/d94860f) |
+| [Claim without a wallet](#claim-without-a-wallet), including to a new address, and **Claim all ready** | [`bbc1e0f`](https://github.com/MrSufferer/paymage/commit/bbc1e0f), [`d94860f`](https://github.com/MrSufferer/paymage/commit/d94860f), [`691b297`](https://github.com/MrSufferer/paymage/commit/691b297) |
+| A 180-day featured run whose claim list outlives RPC events | [`02e9325`](https://github.com/MrSufferer/paymage/commit/02e9325) |
+| Steadier browser tests | [PR #7](https://github.com/MrSufferer/paymage/pull/7) |
+| Four fixes to backup restore, claiming and saved burn hashes; payroll logic moved from the pages into `lib/` | [PR #8](https://github.com/MrSufferer/paymage/pull/8) |
 
 ## What can someone learn from the ledger?
 
@@ -165,6 +168,8 @@ A [second employer funded another run in ledger 6397329](https://stellar.expert/
 Two claims went through the relayer, with no employee signature. On Stellar, the source of each is a relayer channel account and a relayer fund account pays the fee: [1 XLM claim](https://stellar.expert/explorer/testnet/tx/8306fe0724b9d4147c5ed4f5c6b53f7d88ac736afc3747e9f809ec1e5c06657b) and [1 USDC claim via CCTP](https://stellar.expert/explorer/testnet/tx/b161d08073db1fd10b9a07e887993427f1f3389caa5304d8035e19f6b227efb8), sent to the test address `0x…dEaD`.
 
 In the Freighter USDC run, Circle attested the burn. MetaMask then submitted the [receipt on Base Sepolia](https://sepolia.basescan.org/tx/0x01c3172692e7da9646357986c978c14566cdec2b163564cbb91953e17188e6f5), and 1 USDC reached the address chosen on the payslip.
+
+The Freighter and MetaMask transactions date from 24 December and used an earlier build of the app with the same contracts.
 
 ## Repository layout
 
