@@ -1367,3 +1367,29 @@ test("wallet signing options wait for the relayer check", async ({ page }) => {
   await page.getByRole("button", { name: "Sign with a wallet instead" }).click();
   await expect(fresh).toBeVisible();
 });
+
+test("a failed retry keeps the hash of an earlier burn with a lost answer", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await openUsdcPayslip(page, ledger);
+  ledger.failClaim = true;
+  ledger.lost = true;
+  const alert = page.locator("main [role=alert]");
+  await sign(page, "Claim");
+  await expect(alert).toContainText("Refresh notes before trying again");
+  const [first] = [...ledger.transactions.keys()].slice(-1);
+  ledger.lost = false;
+  await page.getByRole("button", { name: "Refresh notes" }).click();
+  await expect(alert).toHaveCount(0);
+  await sign(page, "Claim");
+  await expect(alert).toContainText("failed");
+  expect(ledger.signers).toHaveLength(2);
+  expect(
+    await page.evaluate(() =>
+      Object.entries(localStorage)
+        .filter(([key]) => key.startsWith("burn:"))
+        .map(([, hash]) => hash),
+    ),
+  ).toEqual([first]);
+});

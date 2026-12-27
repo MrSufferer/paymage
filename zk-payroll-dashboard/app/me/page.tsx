@@ -446,6 +446,7 @@ function Payslip({
           payout: { base, destination: to },
         };
         const burnKey = "burn:" + contract + ":" + slip.run + ":" + nullifier;
+        const earlierBurn = localStorage.getItem(burnKey);
         let burnSaved = false;
         // Saved before confirmation: a lost answer must not lose the hash.
         const saveBurn = (hash: string) => {
@@ -457,7 +458,11 @@ function Payslip({
           const failed =
             error instanceof TransactionFailed ||
             (error instanceof RelayError && error.kind === "refused");
-          if (burnSaved && failed) localStorage.removeItem(burnKey);
+          // An earlier burn with a lost answer may still have landed.
+          if (burnSaved && failed) {
+            if (earlierBurn) localStorage.setItem(burnKey, earlierBurn);
+            else localStorage.removeItem(burnKey);
+          }
           throw error;
         };
         let hash: string;
