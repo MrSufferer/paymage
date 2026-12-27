@@ -214,9 +214,10 @@ RELAYER_API_KEY=your-testnet-key
 
 The key is optional and read only by the server. Keep it out of Git and never give it a `NEXT_PUBLIC_` name. Restart the server after adding it. Without it, claims are signed with a wallet.
 
-Stop the dev server before running the checks in the same directory. The browser tests use installed Chrome. Playwright starts the production build, intercepts external requests and runs real proofs.
+Stop the dev server before running the checks in the same directory. The browser tests use Playwright’s own Chromium, which the first command downloads. Playwright starts the production build, intercepts external requests and runs real proofs.
 
 ```sh
+npx playwright install chromium
 npm run typecheck
 npm run lint
 npm test

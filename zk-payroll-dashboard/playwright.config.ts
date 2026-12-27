@@ -2,6 +2,8 @@ import { defineConfig } from "@playwright/test";
 
 const port = process.env.E2E_PORT ?? "3300";
 const baseURL = "http://127.0.0.1:" + port;
+// Uses Playwright's own Chromium. Installed Chrome starts an updater that can
+// keep the test run from exiting.
 export default defineConfig({
   testDir: "e2e",
   workers: 1,
@@ -9,7 +11,6 @@ export default defineConfig({
   expect: { timeout: 45000 },
   use: {
     baseURL,
-    channel: "chrome",
     serviceWorkers: "block",
     actionTimeout: 45000,
   },

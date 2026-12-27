@@ -22,7 +22,7 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
-npm run test:e2e     # needs Chrome and a fresh build; E2E_PORT=3402 to move off port 3300
+npm run test:e2e     # needs `npx playwright install chromium` once and a fresh build; E2E_PORT=3402 to move off port 3300
 ```
 
 `RELAYER_API_KEY` in `zk-payroll-dashboard/.env.local` is optional. It turns on claiming without a wallet. Playwright blanks it so tests cannot reach the real relayer.
