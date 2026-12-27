@@ -20,6 +20,9 @@ const policy = [
 
 /** @type {import('next').NextConfig} */
 export default {
+  // Otherwise next dev writes an AGENTS.md into this folder.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   output: process.env.DOCKER_BUILD ? "standalone" : undefined,
   async headers() {
     return [

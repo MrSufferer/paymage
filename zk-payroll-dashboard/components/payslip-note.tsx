@@ -1,7 +1,7 @@
 import { Burn } from "./burn";
 import { Explorer } from "./explorer";
 import type { Run } from "@/lib/chain";
-import { date } from "@/lib/format";
+import { countdown, date } from "@/lib/format";
 import { display, type Slip } from "@/lib/payroll";
 
 export function PayslipNote({
@@ -58,7 +58,7 @@ export function PayslipNote({
           >
             {state}
           </span>
-          {state === "Locked" && " · " + left / 60n + "m " + (left % 60n) + "s"}
+          {state === "Locked" && " · " + countdown(left)}
         </span>
         {state === "Ready" && (
           <button

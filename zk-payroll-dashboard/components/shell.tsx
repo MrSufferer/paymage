@@ -165,7 +165,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
               Guide
             </Link>
           </nav>
-          {(path !== "/" || wallet) && (
+          {/* Visitors to the home page and readers of a proof need no wallet. */}
+          {(wallet || (path !== "/" && path !== "/verify")) && (
             <div className="wallet">
               {wallet ? (
                 <button aria-expanded={open} onClick={() => setOpen(!open)}>
