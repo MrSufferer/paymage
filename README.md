@@ -211,6 +211,8 @@ npm run dev
 
 Open [localhost on port 3300](http://localhost:3300).
 
+`npm ci` reports vulnerabilities in development tools. `npm audit --omit=dev`, which covers what the app ships, reports none as of 28 December 2026.
+
 To claim without a wallet locally, get a testnet key at `https://channels.openzeppelin.com/testnet/gen` and put it in `zk-payroll-dashboard/.env.local`:
 
 ```sh
