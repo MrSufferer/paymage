@@ -731,7 +731,7 @@ export default function Pay() {
           </div>
         </fieldset>
         <div className="checkout">
-          <aside className="panel debit">
+          <aside className="panel">
             <h2>Run total</h2>
             <div className="amount-line">
               <span>Payroll</span>

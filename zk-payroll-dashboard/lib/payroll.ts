@@ -69,7 +69,7 @@ export function split(salaries: bigint[], token: Token, count: number) {
   return { parts: standard, standard: true };
 }
 
-export function scalar(): bigint {
+function scalar(): bigint {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   bytes[0] &= 63;
   const value = bytes.reduce((n, byte) => n * 256n + BigInt(byte), 0n);
