@@ -885,6 +885,8 @@ test("income proof: warn, create, verify elsewhere, reject tampering and retry",
   await expect(viewer.getByText("Claimable", { exact: true })).toBeVisible();
   await expect(viewer.getByText("Locked", { exact: true })).toBeVisible();
   await expect(viewer.getByText(/Anyone can fund a payroll run/)).toBeVisible();
+  // The reader needs no wallet, so the page must not offer one.
+  await expect(viewer.locator(".wallet button")).toHaveCount(0);
   await capture(viewer, "verify");
 
   ledger.spent.add(BigInt(data.notes[0].nullifier));
