@@ -172,7 +172,7 @@ export async function submit(
   summary: string,
   beforeSign?: (hash: string, maxTime?: string) => void,
   onRejected?: () => void,
-  onSigned?: () => void,
+  onSigned?: (hash: string) => void,
 ) {
   const { source } = await account(wallet.address);
   const tx = builder(source).addOperation(operation(method, args)).build();
@@ -193,7 +193,7 @@ export async function submit(
     onRejected?.();
     throw error;
   });
-  onSigned?.();
+  onSigned?.(hash);
   return submitAndConfirmSorobanTransaction(server, signed);
 }
 

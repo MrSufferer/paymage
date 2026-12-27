@@ -34,6 +34,7 @@ import {
   type Run,
 } from "@/lib/chain";
 import { RelayError, relayAvailable, relayClaim } from "@/lib/relay";
+import { TransactionFailed } from "@/lib/stellar/transactions";
 import {
   display,
   hashes,
@@ -442,17 +443,25 @@ function Payslip({
           unlockAt: note.unlockAt,
           payout: { base, destination: to },
         };
+        const burnKey = "burn:" + contract + ":" + slip.run + ":" + nullifier;
+        let burnSaved = false;
+        // Saved before confirmation: a lost answer must not lose the hash.
         const saveBurn = (hash: string) => {
-          if (base)
-            localStorage.setItem(
-              "burn:" + contract + ":" + slip.run + ":" + nullifier,
-              hash,
-            );
+          if (!base) return;
+          localStorage.setItem(burnKey, hash);
+          burnSaved = true;
+        };
+        const forgetFailedBurn = (error: unknown) => {
+          const failed =
+            error instanceof TransactionFailed ||
+            (error instanceof RelayError && error.kind === "refused");
+          if (burnSaved && failed) localStorage.removeItem(burnKey);
+          throw error;
         };
         let hash: string;
         if (!signer) {
           setBusy("ledger");
-          hash = await relayClaim(request, saveBurn);
+          hash = await relayClaim(request, saveBurn).catch(forgetFailedBurn);
         } else {
           setBusy("prepare");
           ({ hash } = await submit(
@@ -471,13 +480,14 @@ function Payslip({
               to,
             () => setBusy("signature"),
             undefined,
-            () => {
+            (hash) => {
+              saveBurn(hash);
               sent = true;
               setBusy("ledger");
             },
-          ));
-          saveBurn(hash);
+          ).catch(forgetFailedBurn));
         }
+        if (!base) localStorage.removeItem(burnKey);
         setReceipts((previous) => ({ ...previous, [i]: hash }));
         claimed++;
       }

@@ -1275,3 +1275,66 @@ test("a failed download of the hash module can be retried without a reload", asy
   );
   await expect(page.locator("main [role=alert]")).toHaveCount(0);
 });
+
+async function openUsdcPayslip(page: Page, ledger: Ledger) {
+  await start(page, ledger);
+  await page.locator(".wallet button").click();
+  const wallet = await page.locator(".balance code").innerText();
+  await page.locator(".wallet button").click();
+  ledger.trustlines.add(wallet);
+  await page.getByLabel("Salary").fill("1");
+  await page.getByLabel("Token").selectOption("USDC");
+  await schedule(page);
+  await review(page);
+  await sign(page, "Prove and fund");
+  await page.getByText("Open payslip").click();
+  await expect(page.locator(".wallet button")).toHaveCount(1);
+  await page.getByLabel("Destination network").selectOption("Base");
+  await page.getByLabel("Base Sepolia address").fill("0x" + "ab".repeat(20));
+  return wallet;
+}
+
+test("a signed burn keeps its hash when the answer is lost", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await openUsdcPayslip(page, ledger);
+  ledger.lost = true;
+  await sign(page, "Claim");
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "Refresh notes before trying again",
+  );
+  const [burn] = [...ledger.transactions.keys()].slice(-1);
+  // Without event history, only the hash saved here can lead to the receipt.
+  ledger.historyUnavailable = true;
+  await page.getByRole("button", { name: "Refresh notes" }).click();
+  await expect(page.locator(".burn")).toContainText(burn);
+});
+
+test("a failed burn leaves no hash behind for a later Stellar claim", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  const wallet = await openUsdcPayslip(page, ledger);
+  ledger.failClaim = true;
+  await sign(page, "Claim");
+  await expect(page.locator("main [role=alert]")).toContainText("failed");
+  const burns = () =>
+    page.evaluate(
+      () =>
+        Object.keys(localStorage).filter((key) => key.startsWith("burn:"))
+          .length,
+    );
+  expect(await burns()).toBe(0);
+  ledger.failClaim = false;
+  await page.getByRole("button", { name: "Refresh notes" }).click();
+  await page.getByLabel("Destination network").selectOption("Stellar");
+  await page.getByLabel("Stellar address").fill(wallet);
+  await sign(page, "Claim");
+  await expect(page.getByText("Claimed", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("link", { name: "Claim transaction" }),
+  ).toBeVisible();
+  await expect(page.locator(".burn")).toHaveCount(0);
+});
