@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { FileCheck } from "lucide-react";
-import { CopyButton, date, message } from "./shell";
+import { CopyButton } from "./copy-button";
+import { date, message } from "@/lib/format";
 import { contract } from "@/lib/config";
 import { toHex } from "@/lib/encoding";
 import { audienceLimit, encodeProof, incomeHash } from "@/lib/income";

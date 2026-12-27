@@ -8,13 +8,10 @@ import { Schedule, recordedSchedule } from "@/components/schedule";
 import { Progress } from "@/components/progress";
 import { validatePerson } from "@/lib/team";
 import { xdr } from "@stellar/stellar-sdk";
-import {
-  CopyButton,
-  date,
-  message,
-  useHydrated,
-  useWallet,
-} from "@/components/shell";
+import { CopyButton } from "@/components/copy-button";
+import { useHydrated } from "@/components/hooks";
+import { useWallet } from "@/components/shell";
+import { date, message } from "@/lib/format";
 import {
   display,
   baseUnits,

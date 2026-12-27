@@ -6,7 +6,7 @@ import {
   noteAmount,
   now,
   proofHex,
-  runId,
+  uint64,
   secretValue,
 } from "./payroll";
 
@@ -17,16 +17,16 @@ export const linkLimit = 32_000;
 const schema = z.strictObject({
   version: z.literal(1),
   contract: z.string(),
-  run: runId,
+  run: uint64,
   audience: z.string().min(1).max(audienceLimit),
-  expiry: runId,
+  expiry: uint64,
   nonce: z.string().regex(/^[a-f0-9]{32}$/),
   notes: z
     .array(
       z.strictObject({
         nullifier: secretValue,
         amount: noteAmount,
-        unlockAt: runId,
+        unlockAt: uint64,
         proof: proofHex,
       }),
     )

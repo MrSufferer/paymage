@@ -6,12 +6,13 @@ import {
   useEffect,
   useRef,
   useCallback,
-  useSyncExternalStore,
 } from "react";
+import { CopyButton } from "./copy-button";
+import { useHydrated } from "./hooks";
 import { Mark } from "./mark";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Orbit, Copy, Check, WalletCards, ChevronDown } from "lucide-react";
+import { Orbit, WalletCards, ChevronDown } from "lucide-react";
 import {
   account,
   buyUsdc,
@@ -20,7 +21,8 @@ import {
   type Approve,
   type Wallet,
 } from "@/lib/wallet";
-import { now, parseAmount } from "@/lib/payroll";
+import { message } from "@/lib/format";
+import { parseAmount } from "@/lib/payroll";
 
 const reconnectKey = "paymage:test-connected";
 
@@ -29,62 +31,7 @@ const Context = createContext<Session>({
   refresh: () => {},
   approve: async () => false,
 });
-const subscribe = () => () => {};
-export const useHydrated = () =>
-  useSyncExternalStore(
-    subscribe,
-    () => true,
-    () => false,
-  );
 export const useWallet = () => useContext(Context);
-export const message = (error: unknown) =>
-  error instanceof Error ? error.message : "Please try again.";
-export const date = (seconds: bigint) =>
-  new Date(Number(seconds) * 1000).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "medium",
-  });
-
-export function useClock() {
-  const [time, setTime] = useState(now);
-  useEffect(() => {
-    const timer = setInterval(() => setTime(now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return time;
-}
-
-export function CopyButton({
-  value,
-  label = "Copy",
-  primary = false,
-}: {
-  value: string | (() => string | null);
-  label?: string;
-  primary?: boolean;
-}) {
-  const [status, set] = useState("");
-  return (
-    <button
-      className={primary ? "primary" : undefined}
-      type="button"
-      onClick={async () => {
-        try {
-          const text = typeof value === "string" ? value : value();
-          if (!text) throw Error();
-          await navigator.clipboard.writeText(text);
-          set("Copied");
-        } catch {
-          set("Copy failed. Allow clipboard access and retry.");
-        }
-        setTimeout(() => set(""), 2500);
-      }}
-    >
-      {status === "Copied" ? <Check /> : <Copy />}
-      <span aria-live="polite">{status || label}</span>
-    </button>
-  );
-}
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();

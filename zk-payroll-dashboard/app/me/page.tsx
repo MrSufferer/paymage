@@ -2,13 +2,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Explorer, RunNumber } from "@/components/explorer";
 import { Download, Upload, KeyRound } from "lucide-react";
-import {
-  CopyButton,
-  date,
-  message,
-  useClock,
-  useWallet,
-} from "@/components/shell";
+import { CopyButton } from "@/components/copy-button";
+import { useClock } from "@/components/hooks";
+import { useWallet } from "@/components/shell";
+import { date, message } from "@/lib/format";
 import { Progress } from "@/components/progress";
 import { Mark } from "@/components/mark";
 import { Burn } from "@/components/burn";

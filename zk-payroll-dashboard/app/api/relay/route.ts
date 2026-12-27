@@ -5,7 +5,7 @@ import { rpc } from "@stellar/stellar-sdk";
 import { z } from "zod";
 import { claimArgs, operation, simulationTx } from "@/lib/chain";
 import { rpcUrl } from "@/lib/config";
-import { field, noteAmount, proofHex, runId } from "@/lib/payroll";
+import { field, noteAmount, proofHex, uint64 } from "@/lib/payroll";
 import type { RelayFailure } from "@/lib/relay";
 
 export const dynamic = "force-dynamic";
@@ -15,11 +15,11 @@ const relayer = "https://channels.openzeppelin.com/testnet/";
 const server = new rpc.Server(rpcUrl, { timeout: 10000 });
 const maxBody = 4096;
 const claimSchema = z.strictObject({
-  run: runId,
+  run: uint64,
   proof: proofHex,
   nullifier: field,
   amount: noteAmount,
-  unlockAt: runId,
+  unlockAt: uint64,
   payout: z.strictObject({
     base: z.boolean(),
     destination: z.string().max(56),

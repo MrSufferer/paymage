@@ -2,7 +2,8 @@
 import { useEffect, useState } from "react";
 import { Explorer, RunNumber } from "@/components/explorer";
 import { Mark } from "@/components/mark";
-import { date, message, useClock } from "@/components/shell";
+import { useClock } from "@/components/hooks";
+import { date, message } from "@/lib/format";
 import { contract } from "@/lib/config";
 import { checkProof, parseProof, type IncomeProof } from "@/lib/income";
 import type { Run } from "@/lib/chain";

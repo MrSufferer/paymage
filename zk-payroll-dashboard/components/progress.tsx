@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useClock } from "./shell";
+import { useClock } from "./hooks";
 import { now } from "@/lib/payroll";
 
 const phases = {

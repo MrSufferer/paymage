@@ -115,19 +115,19 @@ const decimal = z
 export const field = decimal.pipe(z.bigint().lt(modulus));
 export const noteAmount = decimal.pipe(z.bigint().positive().lt(limit));
 export const secretValue = field.pipe(z.bigint().positive());
-export const runId = decimal.pipe(z.bigint().lt(1n << 64n));
+export const uint64 = decimal.pipe(z.bigint().lt(1n << 64n));
 // A Groth16 proof as Soroban takes it: A, B and C, uncompressed.
 export const proofHex = z.string().regex(/^[a-f0-9]{512}$/);
 const slipSchema = z.strictObject({
   contract: z.string(),
-  run: runId,
+  run: uint64,
   leaves: z.array(field).length(32),
   notes: z
     .array(
       z.strictObject({
         index: z.int().min(0).max(31),
         amount: noteAmount,
-        unlockAt: runId,
+        unlockAt: uint64,
         salt: secretValue,
       }),
     )
