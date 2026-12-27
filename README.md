@@ -181,7 +181,7 @@ PayMage is built on top of other people's code. The split below comes from compa
 | [e2e-tests/payroll](e2e-tests/payroll/), [e2e-tests/verifiers](e2e-tests/verifiers/), [testnet_payroll_e2e.rs](e2e-tests/src/bin/testnet_payroll_e2e.rs) | Rust tests against the real verifiers and a testnet runner |
 | [deploy-payroll.sh](deployments/scripts/deploy-payroll.sh) | Payroll deployment script |
 | [docs](docs/), except `docs/src` and `docs/book.toml` | Submission, recording script and screenshots |
-| [marketing-video](marketing-video/), [src](src/), [brand.md](brand.md) | Video sources and notes from before the event. The app does not use them |
+| [marketing-video](marketing-video/) | Video sources from before the event. The app does not use them |
 
 **From Nethermind's [stellar-private-transactions](https://github.com/NethermindEth/stellar-private-transactions)**
 
