@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useClock } from "./hooks";
+import type { Stage } from "@/lib/chain";
 import { now } from "@/lib/payroll";
 
-const phases = {
+const phases: Record<Stage, string> = {
   proof: "Creating proof in this browser",
   prepare: "Checking the transaction with Stellar",
   signature: "Waiting for wallet approval",
@@ -48,7 +49,7 @@ export function Progress({
           </li>
         ))}
       </ol>
-      <div role="status">{phases[busy as keyof typeof phases]}</div>
+      <div role="status">{phases[busy as Stage]}</div>
       {busy === "proof" && (
         <>
           <Elapsed />

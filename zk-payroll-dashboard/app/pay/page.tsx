@@ -7,78 +7,50 @@ import { TeamImport } from "@/components/team-import";
 import { Schedule, recordedSchedule } from "@/components/schedule";
 import { Progress } from "@/components/progress";
 import { validatePerson } from "@/lib/team";
-import { xdr } from "@stellar/stellar-sdk";
 import { CopyButton } from "@/components/copy-button";
 import { useHydrated } from "@/components/hooks";
 import { useWallet } from "@/components/shell";
 import { date, message } from "@/lib/format";
+import { display, localIdentity, now, type Token } from "@/lib/payroll";
 import {
-  display,
-  baseUnits,
-  earnBuffer,
-  hashes,
-  localIdentity,
-  now,
-  parseAmount,
-  prepare,
-  prove,
-  readCode,
-  split,
-  type Token,
-} from "@/lib/payroll";
-import {
-  address,
-  fundingId,
-  RunExists,
-  i128,
-  proofVal,
-  submit,
-  u64,
-  u256,
-} from "@/lib/chain";
-import { tokens, account } from "@/lib/wallet";
-import { TransactionFailed } from "@/lib/stellar/transactions";
+  depositOf,
+  failedMessage,
+  fundRun,
+  planNotes,
+  planTimes,
+} from "@/lib/funding";
 import {
   checkFunding,
-  createEntry,
   discard,
   entries,
-  save,
   type Entry,
   type FundingForm,
 } from "@/lib/journal";
 
 const blank = { name: "", code: "", salary: "" };
-const failedMessage =
-  "Funding transaction failed. Review the form and try again.";
-function preview(people: (typeof blank)[], token: Token, count: number) {
-  try {
-    const salaries = people.map((p) => parseAmount(p.salary, token));
-    return {
-      ...split(salaries, token, count),
-      total: salaries.reduce((sum, n) => sum + n, 0n),
-    };
-  } catch (e) {
-    return { error: message(e), total: 0n, parts: undefined, standard: false };
-  }
-}
+const blankForm: FundingForm = {
+  people: [blank],
+  token: "XLM",
+  count: "1",
+  interval: "5",
+  days: false,
+  expiry: "31",
+  earn: false,
+  myCode: "",
+};
 
 export default function Pay() {
   const { wallet, refresh } = useWallet();
-  const [people, setPeople] = useState([blank]);
-  const [token, setToken] = useState<Token>("XLM");
-  const [count, setCount] = useState("1");
-  const [interval, setInterval] = useState("5");
-  const [days, setDays] = useState(false);
-  const [expiry, setExpiry] = useState("31");
-  const [earn, setEarn] = useState(false);
+  const [form, setForm] = useState(blankForm);
+  const { people, token, count, interval, days, expiry, earn, myCode } = form;
+  const update = (patch: Partial<FundingForm>) =>
+    setForm((current) => ({ ...current, ...patch }));
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const hydrated = useHydrated();
   const [saved, setSaved] = useState<Entry[]>();
   const [expired, setExpired] = useState<string[]>([]);
   const [retry, setRetry] = useState<FundingForm>();
-  const [myCode, setMyCode] = useState("");
   const [stage, setStage] = useState(0);
   const [timing, setTiming] = useState({ start: 0, fixed: false });
   const title = useRef<HTMLHeadingElement>(null);
@@ -87,24 +59,10 @@ export default function Pay() {
   const steps = ["People", "Schedule", "Review"];
   const existing = saved ?? (hydrated ? entries() : []);
   const team = people.filter((p) => p.name || p.code || p.salary);
-  const plan = preview(people, token, Number(count));
+  const plan = planNotes(form);
 
-  const deposit = plan.total + (earn ? earnBuffer : 0n);
-
-  const step = Number(interval) * (days ? 86400 : 60);
-  const duration = Number(expiry) * 86400;
-  const validTimes =
-    Number.isInteger(Number(interval)) &&
-    Number(interval) >= 1 &&
-    Number(interval) <= 5256000 &&
-    Number.isInteger(Number(expiry)) &&
-    Number(expiry) >= 31 &&
-    Number(expiry) <= 3650;
-  const scheduleError = !validTimes
-    ? "Enter a whole interval from 1 to 5256000 and an expiry from 31 to 3650 days."
-    : step * (Number(count) - 1) >= duration
-      ? "All tranches must unlock before expiry."
-      : "";
+  const deposit = depositOf(plan.total, earn);
+  const { step, duration, error: scheduleError } = planTimes(form);
   function move(next: number) {
     setError("");
     setTiming({ start: now(), fixed: false });
@@ -130,13 +88,13 @@ export default function Pay() {
             return;
           }
         }
-        setPeople(
-          people.map((p) => ({
+        update({
+          people: people.map((p) => ({
             ...p,
             code: p.code.trim(),
             name: p.name.trim(),
           })),
-        );
+        });
       } finally {
         setBusy("");
       }
@@ -150,14 +108,7 @@ export default function Pay() {
   function restoreForm(form: FundingForm) {
     setStage(0);
     requestAnimationFrame(() => title.current?.focus());
-    setPeople(form.people);
-    setToken(form.token);
-    setCount(form.count);
-    setInterval(form.interval);
-    setDays(form.days);
-    setExpiry(form.expiry);
-    setEarn(form.earn);
-    setMyCode(form.myCode);
+    setForm(form);
     setRetry(undefined);
     setError("");
   }
@@ -200,13 +151,14 @@ export default function Pay() {
     setError("");
     try {
       const { code } = await localIdentity();
-      setMyCode(code);
       const index = people.findIndex((p) => !p.code && !p.name && !p.salary);
-      setPeople(
-        index < 0
-          ? [...people, { ...blank, code }]
-          : people.map((p, i) => (i === index ? { ...p, code } : p)),
-      );
+      update({
+        myCode: code,
+        people:
+          index < 0
+            ? [...people, { ...blank, code }]
+            : people.map((p, i) => (i === index ? { ...p, code } : p)),
+      });
     } catch {
       setError(
         "Could not create your pay code. Check browser storage or restore your backup on Get paid.",
@@ -226,101 +178,15 @@ export default function Pay() {
     try {
       setSaved(entries());
       setBusy("Checking pay codes…");
-      const owners = await Promise.all(
-        people.map((p) => readCode(p.code.trim())),
+      const { entry, uncertain } = await fundRun(
+        wallet,
+        form,
+        plan,
+        (start) => setTiming({ start, fixed: true }),
+        setBusy,
       );
-      const balance = (await account(wallet.address))[token];
-      if (!balance || baseUnits(balance) < deposit)
-        throw Error(
-          "Insufficient balance. Funding requires " +
-            display(deposit) +
-            " " +
-            token +
-            " plus network fees. Top up the wallet or reduce the payroll.",
-        );
-      const start = now();
-      setTiming({ start, fixed: true });
-      const expires = BigInt(start + duration);
-      if (start + step * (Number(count) - 1) >= expires)
-        throw Error("All tranches must unlock before expiry.");
-      const { inputs, drafts } = prepare(
-        await hashes(),
-        owners,
-        plan.parts,
-        start,
-        step,
-      );
-      const id = await fundingId(wallet.address, inputs.notesRoot);
-      const entry = createEntry(
-        id,
-        wallet.address,
-        inputs.notesRoot,
-        { people, token, count, interval, days, expiry, earn, myCode },
-        drafts,
-      );
-      setBusy("proof");
-      const proof = await prove("Fund", inputs);
-      setBusy("prepare");
-      let pending: Entry | undefined;
-      try {
-        const { hash } = await submit(
-          wallet,
-          "fund",
-          [
-            address(wallet.address),
-            address(tokens[token]),
-            proofVal(proof),
-            u256(inputs.notesRoot),
-            i128(plan.total),
-            u64(expires),
-            xdr.ScVal.scvBool(earn),
-          ],
-          "Fund run #" +
-            id +
-            " with " +
-            display(deposit) +
-            " " +
-            token +
-            (earn ? " including the 0.0001 XLM Blend buffer." : ".") +
-            "\nFirst unlock fixed at " +
-            date(BigInt(start)) +
-            (Number(count) > 1
-              ? ". Signing delays can leave several payments ready at confirmation."
-              : ".") +
-            " Claims require confirmed funding. Expires " +
-            date(expires) +
-            ".",
-          {
-            beforeSign: (hash, maxTime) => {
-              pending = {
-                ...entry,
-                hash,
-                pending: { ...entry.pending, maxTime },
-              };
-              save(pending);
-              setBusy("signature");
-            },
-            onRejected: () => {
-              if (pending) discard(pending);
-              pending = undefined;
-            },
-            onSigned: () => setBusy("ledger"),
-          },
-        );
-        save({ ...entry, hash, pending: undefined });
-      } catch (error) {
-        if (error instanceof RunExists) {
-          save(entry);
-          pending = entry;
-        }
-        if (!pending) throw error;
-        if (error instanceof TransactionFailed) {
-          discard(pending);
-          throw Error(failedMessage);
-        }
-        if (!(await check(pending))) return;
-      }
-      setPeople([blank]);
+      if (uncertain && !(await check(entry))) return;
+      update({ people: [blank] });
       setStage(0);
       setConfirmed(entry.run);
       requestAnimationFrame(() =>
@@ -409,7 +275,7 @@ export default function Pay() {
                         setBusy("Checking run…");
                         if (await check(entry)) {
                           if (pending?.run === entry.run && stage === 2) {
-                            setPeople([blank]);
+                            update({ people: [blank] });
                             setStage(0);
                           }
                           setConfirmed(entry.run);
@@ -530,8 +396,10 @@ export default function Pay() {
                       <select
                         value={token}
                         onChange={(e) => {
-                          setToken(e.target.value as Token);
-                          setEarn(false);
+                          update({
+                            token: e.target.value as Token,
+                            earn: false,
+                          });
                         }}
                       >
                         <option>XLM</option>
@@ -553,7 +421,7 @@ export default function Pay() {
                     <TeamImport
                       token={token}
                       capacity={32 - team.length}
-                      onAdd={(rows) => setPeople([...team, ...rows])}
+                      onAdd={(rows) => update({ people: [...team, ...rows] })}
                     />
                   </div>
                 </div>
@@ -586,13 +454,13 @@ export default function Pay() {
                                   : "0.00"
                             }
                             onChange={(e) =>
-                              setPeople(
-                                people.map((row, j) =>
+                              update({
+                                people: people.map((row, j) =>
                                   i === j
                                     ? { ...row, [key]: e.target.value }
                                     : row,
                                 ),
-                              )
+                              })
                             }
                           />
                           {key === "salary" && (
@@ -606,7 +474,7 @@ export default function Pay() {
                         type="button"
                         aria-label={"Remove person " + (i + 1)}
                         onClick={() =>
-                          setPeople(people.filter((_, j) => j !== i))
+                          update({ people: people.filter((_, j) => j !== i) })
                         }
                       >
                         <Trash2 />
@@ -618,7 +486,7 @@ export default function Pay() {
                   type="button"
                   className="quiet"
                   disabled={people.length >= 32}
-                  onClick={() => setPeople([...people, blank])}
+                  onClick={() => update({ people: [...people, blank] })}
                 >
                   <Plus /> Add person
                 </button>
@@ -639,7 +507,7 @@ export default function Pay() {
                       max="32"
                       required
                       value={count}
-                      onChange={(e) => setCount(e.target.value)}
+                      onChange={(e) => update({ count: e.target.value })}
                     />
                   </label>
                   <label>
@@ -650,14 +518,14 @@ export default function Pay() {
                       max="5256000"
                       required
                       value={interval}
-                      onChange={(e) => setInterval(e.target.value)}
+                      onChange={(e) => update({ interval: e.target.value })}
                     />
                   </label>
                   <label>
                     Unit
                     <select
                       value={days ? "Days" : "Minutes"}
-                      onChange={(e) => setDays(e.target.value === "Days")}
+                      onChange={(e) => update({ days: e.target.value === "Days" })}
                     >
                       <option>Minutes</option>
                       <option>Days</option>
@@ -671,7 +539,7 @@ export default function Pay() {
                       max="3650"
                       required
                       value={expiry}
-                      onChange={(e) => setExpiry(e.target.value)}
+                      onChange={(e) => update({ expiry: e.target.value })}
                     />
                   </label>
                 </div>
@@ -681,7 +549,7 @@ export default function Pay() {
                       <input
                         type="checkbox"
                         checked={earn}
-                        onChange={(e) => setEarn(e.target.checked)}
+                        onChange={(e) => update({ earn: e.target.checked })}
                       />
                       <Mark name="Blend" /> Earn yield with Blend while locked
                     </label>

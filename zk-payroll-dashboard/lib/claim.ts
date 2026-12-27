@@ -7,6 +7,7 @@ import {
   u256,
   u64,
   type Run,
+  type Stage,
 } from "./chain";
 import { contract } from "./config";
 import {
@@ -70,7 +71,7 @@ export async function claimNote(
   secret: bigint,
   { base, destination }: { base: boolean; destination: string },
   signer: Wallet | undefined,
-  onStage: (stage: "proof" | "prepare" | "signature" | "ledger") => void,
+  onStage: (stage: Stage) => void,
 ) {
   const note = slip.notes[position];
   const nullifier = nullifiers[position];

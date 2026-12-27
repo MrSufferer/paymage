@@ -172,6 +172,8 @@ export async function fundingId(
   return read("run_id", address(employer), u256(root));
 }
 
+// What the app is doing while it proves and submits, in order.
+export type Stage = "proof" | "prepare" | "signature" | "ledger";
 type SubmitSteps = {
   beforeSign?: (hash: string, maxTime?: string) => void;
   onRejected?: () => void;
