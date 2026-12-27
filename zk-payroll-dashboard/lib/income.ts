@@ -1,13 +1,16 @@
 import { z } from "zod";
 import { getRun, read, RunMissing, u256, u64, verifyClaim } from "./chain";
+import { contract } from "./config";
 import { fromFragment, toFragment, toHex } from "./encoding";
 import {
   modulus,
   noteAmount,
   now,
   proofHex,
-  uint64,
+  proveClaim,
   secretValue,
+  uint64,
+  type Slip,
 } from "./payroll";
 
 export const audienceLimit = 100;
@@ -57,6 +60,40 @@ export async function incomeHash({
     new TextEncoder().encode(data),
   );
   return BigInt("0x" + toHex(new Uint8Array(digest))) % modulus;
+}
+
+// chosen holds positions in slip.notes. Each note takes a proof of its own.
+export async function createProof(
+  {
+    slip,
+    nullifiers,
+    secret,
+  }: { slip: Slip; nullifiers: bigint[]; secret: bigint },
+  chosen: number[],
+  { audience, expiry }: Pick<IncomeProof, "audience" | "expiry">,
+  signal: AbortSignal,
+  onNote: (position: number) => void,
+): Promise<IncomeProof> {
+  const header = {
+    version: 1 as const,
+    contract,
+    run: slip.run,
+    audience,
+    expiry,
+    nonce: toHex(crypto.getRandomValues(new Uint8Array(16))),
+  };
+  const payoutHash = await incomeHash(header);
+  const notes = [];
+  for (const [i, position] of chosen.entries()) {
+    signal.throwIfAborted();
+    onNote(i + 1);
+    const note = slip.notes[position];
+    const nullifier = nullifiers[position];
+    const proof = await proveClaim(slip, note, secret, nullifier, payoutHash);
+    const { amount, unlockAt } = note;
+    notes.push({ nullifier, amount, unlockAt, proof });
+  }
+  return { ...header, notes };
 }
 
 export const encodeProof = (proof: IncomeProof) => toFragment(proof);

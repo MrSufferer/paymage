@@ -3,17 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { FileCheck } from "lucide-react";
 import { CopyButton } from "./copy-button";
 import { date, message } from "@/lib/format";
-import { contract } from "@/lib/config";
-import { toHex } from "@/lib/encoding";
-import { audienceLimit, encodeProof, incomeHash } from "@/lib/income";
-import {
-  display,
-  hashes,
-  now,
-  prove,
-  type Slip,
-  type Token,
-} from "@/lib/payroll";
+import { audienceLimit, createProof, encodeProof } from "@/lib/income";
+import { display, now, type Slip, type Token } from "@/lib/payroll";
 
 // The local calendar day, in the YYYY-MM-DD form a date input uses.
 const day = (offset: number) =>
@@ -36,12 +27,12 @@ export function IncomeProof({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [link, setLink] = useState("");
-  const mounted = useRef(true);
+  // Leaving the payslip stops the notes that are not proved yet.
+  const abort = useRef<AbortController>(undefined);
   useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
+    const controller = new AbortController();
+    abort.current = controller;
+    return () => controller.abort();
   }, []);
 
   async function create(event: React.FormEvent) {
@@ -54,40 +45,21 @@ export function IncomeProof({
     if (!(end > now())) return setError("Choose today or a later date.");
     setBusy("Preparing…");
     try {
-      const header = {
-        version: 1 as const,
-        contract,
-        run: slip.run,
-        audience: name,
-        expiry: BigInt(end),
-        nonce: toHex(crypto.getRandomValues(new Uint8Array(16))),
-      };
-      const payoutHash = await incomeHash(header);
-      const zk = await hashes();
-      const notes = [];
-      for (const [position, i] of chosen.entries()) {
-        if (!mounted.current) return;
-        setBusy(
-          "Proving note " +
-            (position + 1) +
-            " of " +
-            chosen.length +
-            ". Keep this tab open.",
-        );
-        const { index, amount, unlockAt, salt } = slip.notes[i];
-        const nullifier = nullifiers[i];
-        const proof = await prove("Claim", {
-          ...zk.tree(slip.leaves, index),
-          amount,
-          unlockAt,
-          salt,
-          secret,
-          nullifier,
-          payoutHash,
-        });
-        notes.push({ nullifier, amount, unlockAt, proof });
-      }
-      setLink(location.origin + "/verify" + encodeProof({ ...header, notes }));
+      const proof = await createProof(
+        { slip, nullifiers, secret },
+        chosen,
+        { audience: name, expiry: BigInt(end) },
+        abort.current!.signal,
+        (position) =>
+          setBusy(
+            "Proving note " +
+              position +
+              " of " +
+              chosen.length +
+              ". Keep this tab open.",
+          ),
+      );
+      setLink(location.origin + "/verify" + encodeProof(proof));
     } catch (e) {
       setError(message(e));
     } finally {
