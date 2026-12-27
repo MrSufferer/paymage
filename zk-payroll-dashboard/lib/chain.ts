@@ -270,8 +270,7 @@ function decodeClaim(event: rpc.Api.EventResponse): Claim {
   const destination =
     kind === "Stellar"
       ? value
-      : "0x" +
-        toHex(value.recipient).slice(value.domain === 6 ? 24 : 0);
+      : "0x" + toHex(value.recipient).slice(value.domain === 6 ? 24 : 0);
   return {
     ledger: event.ledger,
     amount,

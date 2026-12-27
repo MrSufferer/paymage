@@ -18,8 +18,7 @@ function Preview() {
     let active = true;
     getRun(BigInt(liveRun))
       .then((run) => {
-        if (active)
-          setResult({ run, checked: BigInt(now()) });
+        if (active) setResult({ run, checked: BigInt(now()) });
       })
       .catch(() => {
         if (active) setResult(null);

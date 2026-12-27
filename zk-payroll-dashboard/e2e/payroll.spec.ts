@@ -1364,7 +1364,9 @@ test("wallet signing options wait for the relayer check", async ({ page }) => {
   release();
   await expect(page.getByText(/Claim without a wallet\./)).toBeVisible();
   await expect(fresh).toHaveCount(0);
-  await page.getByRole("button", { name: "Sign with a wallet instead" }).click();
+  await page
+    .getByRole("button", { name: "Sign with a wallet instead" })
+    .click();
   await expect(fresh).toBeVisible();
 });
 

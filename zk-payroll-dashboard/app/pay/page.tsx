@@ -525,7 +525,9 @@ export default function Pay() {
                     Unit
                     <select
                       value={days ? "Days" : "Minutes"}
-                      onChange={(e) => update({ days: e.target.value === "Days" })}
+                      onChange={(e) =>
+                        update({ days: e.target.value === "Days" })
+                      }
                     >
                       <option>Minutes</option>
                       <option>Days</option>
