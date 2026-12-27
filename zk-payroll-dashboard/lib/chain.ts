@@ -20,10 +20,11 @@ import {
   submitAndConfirmSorobanTransaction,
   waitForSorobanTransaction,
 } from "./stellar/transactions";
-import type { Token } from "./payroll";
-import { claimVerifier, contract } from "./config";
+import { claimVerifier, contract, rpcUrl } from "./config";
+import { toHex } from "./encoding";
+import { proofHex, type Token } from "./payroll";
 
-const server = new rpc.Server("https://soroban-testnet.stellar.org");
+const server = new rpc.Server(rpcUrl);
 export type Run = {
   employer: string;
   token: Token;
@@ -55,7 +56,7 @@ function bytes(hex: string) {
   );
 }
 export function proofVal(hex: string) {
-  if (!/^[a-f0-9]{512}$/.test(hex)) throw Error("Invalid proof.");
+  if (!proofHex.safeParse(hex).success) throw Error("Invalid proof.");
   return struct({
     a: bytes(hex.slice(0, 128)),
     b: bytes(hex.slice(128, 384)),
@@ -90,6 +91,12 @@ export function operation(method: string, args: xdr.ScVal[]) {
   if (!StrKey.isValidContract(contract))
     throw Error("Invalid testnet payroll contract in lib/config.ts.");
   return new Contract(contract).call(method, ...args);
+}
+
+// Nobody signs or submits this one, so its source need not exist.
+export function simulationTx(call: xdr.Operation) {
+  const source = new Account(Keypair.random().publicKey(), "0");
+  return builder(source).addOperation(call).build();
 }
 
 export type ClaimCall = {
@@ -128,9 +135,9 @@ export function fundingTransaction(hash: string) {
 }
 
 export async function read(method: string, ...args: xdr.ScVal[]) {
-  const source = new Account(Keypair.random().publicKey(), "0");
-  const tx = builder(source).addOperation(operation(method, args)).build();
-  const sim = await server.simulateTransaction(tx);
+  const sim = await server.simulateTransaction(
+    simulationTx(operation(method, args)),
+  );
   if (
     method === "get_run" &&
     rpc.Api.isSimulationError(sim) &&
@@ -165,14 +172,20 @@ export async function fundingId(
   return read("run_id", address(employer), u256(root));
 }
 
+// What the app is doing while it proves and submits, in order.
+export type Stage = "proof" | "prepare" | "signature" | "ledger";
+type SubmitSteps = {
+  beforeSign?: (hash: string, maxTime?: string) => void;
+  onRejected?: () => void;
+  onSigned?: (hash: string) => void;
+};
+
 export async function submit(
   wallet: Wallet,
   method: string,
   args: xdr.ScVal[],
   summary: string,
-  beforeSign?: (hash: string, maxTime?: string) => void,
-  onRejected?: () => void,
-  onSigned?: () => void,
+  { beforeSign, onRejected, onSigned }: SubmitSteps = {},
 ) {
   const { source } = await account(wallet.address);
   const tx = builder(source).addOperation(operation(method, args)).build();
@@ -193,7 +206,7 @@ export async function submit(
     onRejected?.();
     throw error;
   });
-  onSigned?.();
+  onSigned?.(hash);
   return submitAndConfirmSorobanTransaction(server, signed);
 }
 
@@ -225,16 +238,13 @@ async function retryThrottled<T>(request: () => Promise<T>) {
 
 // false: the verifier rejected the proof. Throws when the check could not run.
 export async function verifyClaim(proof: string, inputs: bigint[]) {
-  const source = new Account(Keypair.random().publicKey(), "0");
-  const tx = builder(source)
-    .addOperation(
-      new Contract(claimVerifier).call(
-        "verify",
-        proofVal(proof),
-        xdr.ScVal.scvVec(inputs.map(u256)),
-      ),
-    )
-    .build();
+  const tx = simulationTx(
+    new Contract(claimVerifier).call(
+      "verify",
+      proofVal(proof),
+      xdr.ScVal.scvVec(inputs.map(u256)),
+    ),
+  );
   const sim = await retryThrottled(() => server.simulateTransaction(tx));
   // Contract errors are Groth16Error; Crypto errors are points off the curve.
   if (
@@ -260,12 +270,7 @@ function decodeClaim(event: rpc.Api.EventResponse): Claim {
   const destination =
     kind === "Stellar"
       ? value
-      : "0x" +
-        Array.from(value.recipient as Uint8Array, (b) =>
-          b.toString(16).padStart(2, "0"),
-        )
-          .join("")
-          .slice(value.domain === 6 ? 24 : 0);
+      : "0x" + toHex(value.recipient).slice(value.domain === 6 ? 24 : 0);
   return {
     ledger: event.ledger,
     amount,

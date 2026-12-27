@@ -62,7 +62,7 @@ export function Totals({ run, expired }: { run: Run; expired: boolean }) {
 
 export function OffLedger() {
   return (
-    <div className="off-ledger">
+    <div>
       <h2>
         <LockKeyhole /> Off the ledger
       </h2>

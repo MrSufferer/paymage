@@ -1,27 +1,25 @@
 // Submits a claim through OpenZeppelin Channels, which pays the fee. claim()
 // needs no signature and its proof fixes the payout, so this server can drop a
 // claim but cannot redirect it. Claim data is never logged.
-import { Account, Keypair, rpc } from "@stellar/stellar-sdk";
+import { rpc } from "@stellar/stellar-sdk";
 import { z } from "zod";
-import { claimArgs, operation } from "@/lib/chain";
-import { field, noteAmount, runId } from "@/lib/payroll";
+import { claimArgs, operation, simulationTx } from "@/lib/chain";
+import { rpcUrl } from "@/lib/config";
+import { field, noteAmount, proofHex, uint64 } from "@/lib/payroll";
 import type { RelayFailure } from "@/lib/relay";
-import { builder } from "@/lib/wallet";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const relayer = "https://channels.openzeppelin.com/testnet/";
-const server = new rpc.Server("https://soroban-testnet.stellar.org", {
-  timeout: 10000,
-});
+const server = new rpc.Server(rpcUrl, { timeout: 10000 });
 const maxBody = 4096;
 const claimSchema = z.strictObject({
-  run: runId,
-  proof: z.string().regex(/^[a-f0-9]{512}$/),
+  run: uint64,
+  proof: proofHex,
   nullifier: field,
   amount: noteAmount,
-  unlockAt: runId,
+  unlockAt: uint64,
   payout: z.strictObject({
     base: z.boolean(),
     destination: z.string().max(56),
@@ -97,10 +95,7 @@ export async function POST(request: Request) {
   let tx;
   try {
     const claim = claimSchema.parse(JSON.parse(await readBody(request)));
-    const source = new Account(Keypair.random().publicKey(), "0");
-    tx = builder(source)
-      .addOperation(operation("claim", claimArgs(claim)))
-      .build();
+    tx = simulationTx(operation("claim", claimArgs(claim)));
   } catch {
     return fail("bad_input", 400);
   }

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CopyButton } from "./shell";
+import { CopyButton } from "./copy-button";
 
 export function RunNumber({
   id,

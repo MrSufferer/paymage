@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { attestation, provider, receive, type Attestation } from "@/lib/cctp";
 import { Mark } from "./mark";
-import { message } from "./shell";
+import { message } from "@/lib/format";
 import { Explorer } from "./explorer";
 
 export function Burn({ hash }: { hash: string }) {

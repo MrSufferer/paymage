@@ -1,4 +1,4 @@
-import { date } from "./shell";
+import { date } from "@/lib/format";
 import { display, parseSlip, type Token, type split } from "@/lib/payroll";
 import { contract } from "@/lib/config";
 import type { Entry } from "@/lib/journal";

@@ -3,8 +3,10 @@ import { use, useState, useEffect } from "react";
 import { RefreshCw } from "lucide-react";
 import { OffLedger, Privacy, Totals } from "@/components/receipt";
 import { Mark } from "@/components/mark";
-import { date, message, useClock, useWallet } from "@/components/shell";
-import { display, runId } from "@/lib/payroll";
+import { useClock } from "@/components/hooks";
+import { useWallet } from "@/components/shell";
+import { date, message } from "@/lib/format";
+import { display, uint64 } from "@/lib/payroll";
 import {
   runHistory,
   getRun,
@@ -43,7 +45,7 @@ function RunDetails({ runNumber }: { runNumber: string }) {
   useEffect(() => {
     let active = true;
     async function load() {
-      const id = runId.safeParse(runNumber);
+      const id = uint64.safeParse(runNumber);
       if (!id.success) throw Error("Invalid run number.");
       const result = await getRun(id.data);
       if (!active) return;

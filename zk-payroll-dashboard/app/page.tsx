@@ -5,9 +5,11 @@ import { ArrowUpRight, Users, Wallet } from "lucide-react";
 import { Walkthrough } from "@/components/walkthrough";
 import { OffLedger, Privacy, Totals } from "@/components/receipt";
 import { Mark } from "@/components/mark";
-import { date, useClock } from "@/components/shell";
+import { useClock } from "@/components/hooks";
+import { date } from "@/lib/format";
 import { liveRun } from "@/lib/config";
 import { getRun, type Run } from "@/lib/chain";
+import { now } from "@/lib/payroll";
 
 function Preview() {
   const time = useClock();
@@ -16,8 +18,7 @@ function Preview() {
     let active = true;
     getRun(BigInt(liveRun))
       .then((run) => {
-        if (active)
-          setResult({ run, checked: BigInt(Math.floor(Date.now() / 1000)) });
+        if (active) setResult({ run, checked: BigInt(now()) });
       })
       .catch(() => {
         if (active) setResult(null);

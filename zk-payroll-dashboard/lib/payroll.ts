@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fromFragment, toFragment } from "./encoding";
 
 export type Token = "XLM" | "USDC";
 export const unit = 10_000_000n;
@@ -68,7 +69,7 @@ export function split(salaries: bigint[], token: Token, count: number) {
   return { parts: standard, standard: true };
 }
 
-export function scalar(): bigint {
+function scalar(): bigint {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   bytes[0] &= 63;
   const value = bytes.reduce((n, byte) => n * 256n + BigInt(byte), 0n);
@@ -114,17 +115,19 @@ const decimal = z
 export const field = decimal.pipe(z.bigint().lt(modulus));
 export const noteAmount = decimal.pipe(z.bigint().positive().lt(limit));
 export const secretValue = field.pipe(z.bigint().positive());
-export const runId = decimal.pipe(z.bigint().lt(1n << 64n));
+export const uint64 = decimal.pipe(z.bigint().lt(1n << 64n));
+// A Groth16 proof as Soroban takes it: A, B and C, uncompressed.
+export const proofHex = z.string().regex(/^[a-f0-9]{512}$/);
 const slipSchema = z.strictObject({
   contract: z.string(),
-  run: runId,
+  run: uint64,
   leaves: z.array(field).length(32),
   notes: z
     .array(
       z.strictObject({
         index: z.int().min(0).max(31),
         amount: noteAmount,
-        unlockAt: runId,
+        unlockAt: uint64,
         salt: secretValue,
       }),
     )
@@ -133,24 +136,12 @@ const slipSchema = z.strictObject({
 });
 export type Slip = z.infer<typeof slipSchema>;
 export type Draft = Omit<Slip, "run" | "contract">;
-export const serialize = (value: unknown) =>
-  JSON.stringify(value, (_, v) => (typeof v === "bigint" ? String(v) : v));
 
-export function fragment(slip: Slip) {
-  return (
-    "#" +
-    btoa(serialize(slip))
-      .replaceAll("/", "_")
-      .replaceAll("+", "-")
-      .replace(/=+$/, "")
-  );
-}
+export const fragment = (slip: Slip) => toFragment(slip);
 
 export function parseSlip(hash: string, contract: string): Slip {
   try {
-    if (hash.length > 16000 || !/^#[\w-]+$/.test(hash)) throw Error();
-    const text = atob(hash.slice(1).replaceAll("_", "/").replaceAll("-", "+"));
-    const slip = slipSchema.parse(JSON.parse(text));
+    const slip = slipSchema.parse(fromFragment(hash, 16_000));
     if (
       !contract ||
       slip.contract !== contract ||
@@ -170,10 +161,15 @@ type Zk = typeof import("../public/zk/notes.js");
 let loading: Promise<Zk> | undefined;
 export async function hashes(): Promise<Zk> {
   const url = "/zk/notes.js";
-  loading ??= import(/* webpackIgnore: true */ url).then(async (zk) => {
-    await zk.ready();
-    return zk;
-  });
+  loading ??= import(/* webpackIgnore: true */ url)
+    .then(async (zk) => {
+      await zk.ready();
+      return zk;
+    })
+    .catch((error) => {
+      loading = undefined; // let the next call try again
+      throw error;
+    });
   return loading;
 }
 
@@ -262,5 +258,25 @@ export function prove(circuit: "Fund" | "Claim", inputs: object) {
       else resolve(data.proof);
     };
     worker.postMessage({ circuit, inputs });
+  });
+}
+
+// payoutHash decides what the proof is good for: a payout or an income proof.
+export async function proveClaim(
+  slip: Slip,
+  { index, amount, unlockAt, salt }: Slip["notes"][number],
+  secret: bigint,
+  nullifier: bigint,
+  payoutHash: bigint,
+) {
+  const path = (await hashes()).tree(slip.leaves, index);
+  return prove("Claim", {
+    ...path,
+    amount,
+    unlockAt,
+    salt,
+    secret,
+    nullifier,
+    payoutHash,
   });
 }

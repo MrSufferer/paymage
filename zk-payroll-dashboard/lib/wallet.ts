@@ -8,13 +8,12 @@ import {
   Transaction,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
+import { toHex } from "./encoding";
 import { display, parseAmount, unit, type Token } from "./payroll";
 
-export const networkPassphrase = Networks.TESTNET;
+const networkPassphrase = Networks.TESTNET;
 export function transactionHash(tx: Transaction) {
-  return Array.from(tx.hash(), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  return toHex(tx.hash());
 }
 const horizon = "https://horizon-testnet.stellar.org";
 const issuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";

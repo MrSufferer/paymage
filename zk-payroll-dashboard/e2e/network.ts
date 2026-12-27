@@ -124,6 +124,7 @@ export class Ledger {
   verifierUnavailable = false;
   lost = false;
   failFunding = false;
+  failClaim = false;
   dropFunding = false;
   readUnavailable = false;
   historyUnavailable = false;
@@ -408,12 +409,17 @@ export class Ledger {
       }
       if (fn === "claim") {
         this.signers.push(tx.source);
-        this.recordClaim(args, hash);
+        if (!this.failClaim) this.recordClaim(args, hash);
       }
       if (fn === "reclaim") this.run.reclaimed = bool(true);
       this.transactions.set(
         hash,
-        confirmed(envelope, value, fn === "fund" && this.failFunding),
+        confirmed(
+          envelope,
+          value,
+          (fn === "fund" && this.failFunding) ||
+            (fn === "claim" && this.failClaim),
+        ),
       );
       if (this.lost) {
         return route.abort();

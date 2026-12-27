@@ -1,6 +1,17 @@
 import { z } from "zod";
 import { getRun, read, RunMissing, u256, u64, verifyClaim } from "./chain";
-import { modulus, now, runId, secretValue, serialize } from "./payroll";
+import { contract } from "./config";
+import { fromFragment, toFragment, toHex } from "./encoding";
+import {
+  modulus,
+  noteAmount,
+  now,
+  proofHex,
+  proveClaim,
+  secretValue,
+  uint64,
+  type Slip,
+} from "./payroll";
 
 export const audienceLimit = 100;
 // 32 notes with the longest audience encode to 29,653 characters.
@@ -9,22 +20,17 @@ export const linkLimit = 32_000;
 const schema = z.strictObject({
   version: z.literal(1),
   contract: z.string(),
-  run: runId,
+  run: uint64,
   audience: z.string().min(1).max(audienceLimit),
-  expiry: runId,
+  expiry: uint64,
   nonce: z.string().regex(/^[a-f0-9]{32}$/),
   notes: z
     .array(
       z.strictObject({
         nullifier: secretValue,
-        amount: runId.pipe(
-          z
-            .bigint()
-            .positive()
-            .lt(1n << 50n),
-        ),
-        unlockAt: runId,
-        proof: z.string().regex(/^[a-f0-9]{512}$/),
+        amount: noteAmount,
+        unlockAt: uint64,
+        proof: proofHex,
       }),
     )
     .min(1)
@@ -53,34 +59,49 @@ export async function incomeHash({
     "SHA-256",
     new TextEncoder().encode(data),
   );
-  const hex = Array.from(new Uint8Array(digest), (b) =>
-    b.toString(16).padStart(2, "0"),
-  ).join("");
-  return BigInt("0x" + hex) % modulus;
+  return BigInt("0x" + toHex(new Uint8Array(digest))) % modulus;
 }
 
-export function encodeProof(proof: IncomeProof) {
-  const bytes = new TextEncoder().encode(serialize(proof));
-  return (
-    "#" +
-    btoa(String.fromCharCode(...bytes))
-      .replaceAll("/", "_")
-      .replaceAll("+", "-")
-      .replace(/=+$/, "")
-  );
+// chosen holds positions in slip.notes. Each note takes a proof of its own.
+export async function createProof(
+  {
+    slip,
+    nullifiers,
+    secret,
+  }: { slip: Slip; nullifiers: bigint[]; secret: bigint },
+  chosen: number[],
+  { audience, expiry }: Pick<IncomeProof, "audience" | "expiry">,
+  signal: AbortSignal,
+  onNote: (position: number) => void,
+): Promise<IncomeProof> {
+  const header = {
+    version: 1 as const,
+    contract,
+    run: slip.run,
+    audience,
+    expiry,
+    nonce: toHex(crypto.getRandomValues(new Uint8Array(16))),
+  };
+  const payoutHash = await incomeHash(header);
+  const notes = [];
+  for (const [i, position] of chosen.entries()) {
+    signal.throwIfAborted();
+    onNote(i + 1);
+    const note = slip.notes[position];
+    const nullifier = nullifiers[position];
+    const proof = await proveClaim(slip, note, secret, nullifier, payoutHash);
+    const { amount, unlockAt } = note;
+    notes.push({ nullifier, amount, unlockAt, proof });
+  }
+  return { ...header, notes };
 }
+
+export const encodeProof = (proof: IncomeProof) => toFragment(proof);
 
 export function parseProof(hash: string, contract: string, time = now()) {
   let proof: IncomeProof;
   try {
-    if (hash.length > linkLimit || !/^#[\w-]+$/.test(hash)) throw Error();
-    const binary = atob(
-      hash.slice(1).replaceAll("_", "/").replaceAll("-", "+"),
-    );
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(
-      Uint8Array.from(binary, (c) => c.charCodeAt(0)),
-    );
-    proof = schema.parse(JSON.parse(text));
+    proof = schema.parse(fromFragment(hash, linkLimit));
     if (
       proof.contract !== contract ||
       new Set(proof.notes.map((n) => n.nullifier)).size !== proof.notes.length

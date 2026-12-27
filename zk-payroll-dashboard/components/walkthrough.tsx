@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BookOpen, ChevronRight } from "lucide-react";
-import { useHydrated } from "./shell";
+import { useHydrated } from "./hooks";
 import { employeeKey } from "@/lib/payroll";
 
 const seen = "paymage:walkthrough";

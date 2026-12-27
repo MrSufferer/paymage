@@ -1218,3 +1218,180 @@ test("the featured run keeps its claim list after RPC drops the events", async (
   await expect(page.getByText(/Some claims are outside/)).toHaveCount(0);
   await capture(page, "saved-record");
 });
+
+test("a backup restored while the pay code is loading still asks before replacing it", async ({
+  page,
+  browser,
+}) => {
+  const ledger = new Ledger();
+  await ledger.intercept(page.context());
+  const other = await browser.newContext({ serviceWorkers: "block" });
+  await ledger.intercept(other);
+  const source = await other.newPage();
+  await source.goto("/me");
+  await expect(source.locator(".paycode")).toBeVisible();
+  const download = source.waitForEvent("download");
+  await source.getByText("Back up", { exact: true }).click();
+  const backup = await download;
+
+  await page.goto("/me");
+  const code = await page.locator(".paycode").innerText();
+  let release!: () => void;
+  const loaded = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/zk/poseidon_wasm_bg.wasm", async (route) => {
+    await loaded;
+    await route.fallback();
+  });
+  await page.reload();
+  await page.getByLabel("Backup file").setInputFiles(await backup.path());
+  await expect(page.locator(".paycode")).toHaveCount(0);
+  release();
+  await page.getByRole("dialog").getByText("Reject").click();
+  await expect(page.locator(".paycode")).toHaveText(code);
+  await page.reload();
+  await expect(page.locator(".paycode")).toHaveText(code);
+  await backup.delete();
+  await other.close();
+});
+
+test("a failed download of the hash module can be retried without a reload", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await ledger.intercept(page.context());
+  await page.goto("/pay");
+  await page.route("**/zk/poseidon_wasm_bg.wasm", (route) => route.abort(), {
+    times: 1,
+  });
+  await page.getByText("Add myself").click();
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "Could not create your pay code",
+  );
+  await page.getByText("Add myself").click();
+  await expect(page.getByLabel("Pay code", { exact: true })).toHaveValue(
+    /^pm1/,
+  );
+  await expect(page.locator("main [role=alert]")).toHaveCount(0);
+});
+
+async function openUsdcPayslip(page: Page, ledger: Ledger) {
+  await start(page, ledger);
+  await page.locator(".wallet button").click();
+  const wallet = await page.locator(".balance code").innerText();
+  await page.locator(".wallet button").click();
+  ledger.trustlines.add(wallet);
+  await page.getByLabel("Salary").fill("1");
+  await page.getByLabel("Token").selectOption("USDC");
+  await schedule(page);
+  await review(page);
+  await sign(page, "Prove and fund");
+  await page.getByText("Open payslip").click();
+  await expect(page.locator(".wallet button")).toHaveCount(1);
+  await page.getByLabel("Destination network").selectOption("Base");
+  await page.getByLabel("Base Sepolia address").fill("0x" + "ab".repeat(20));
+  return wallet;
+}
+
+test("a signed burn keeps its hash when the answer is lost", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await openUsdcPayslip(page, ledger);
+  ledger.lost = true;
+  await sign(page, "Claim");
+  await expect(page.locator("main [role=alert]")).toContainText(
+    "Refresh notes before trying again",
+  );
+  const [burn] = [...ledger.transactions.keys()].slice(-1);
+  // Without event history, only the hash saved here can lead to the receipt.
+  ledger.historyUnavailable = true;
+  await page.getByRole("button", { name: "Refresh notes" }).click();
+  await expect(page.locator(".burn")).toContainText(burn);
+});
+
+test("a failed burn leaves no hash behind for a later Stellar claim", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  const wallet = await openUsdcPayslip(page, ledger);
+  ledger.failClaim = true;
+  await sign(page, "Claim");
+  await expect(page.locator("main [role=alert]")).toContainText("failed");
+  const burns = () =>
+    page.evaluate(
+      () =>
+        Object.keys(localStorage).filter((key) => key.startsWith("burn:"))
+          .length,
+    );
+  expect(await burns()).toBe(0);
+  ledger.failClaim = false;
+  await page.getByRole("button", { name: "Refresh notes" }).click();
+  await page.getByLabel("Destination network").selectOption("Stellar");
+  await page.getByLabel("Stellar address").fill(wallet);
+  await sign(page, "Claim");
+  await expect(page.getByText("Claimed", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("link", { name: "Claim transaction" }),
+  ).toBeVisible();
+  await expect(page.locator(".burn")).toHaveCount(0);
+});
+
+test("wallet signing options wait for the relayer check", async ({ page }) => {
+  const ledger = new Ledger();
+  ledger.relay = [];
+  await start(page, ledger);
+  await schedule(page);
+  await review(page);
+  await sign(page, "Prove and fund");
+  let release!: () => void;
+  const checked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/relay", async (route) => {
+    await checked;
+    await route.fallback();
+  });
+  await page.getByText("Open payslip").click();
+  await expect(page.getByText("Ready", { exact: true })).toBeVisible();
+  const fresh = page.getByRole("button", { name: "Use a fresh test address" });
+  await expect(fresh).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Claim", exact: true }),
+  ).toBeDisabled();
+  release();
+  await expect(page.getByText(/Claim without a wallet\./)).toBeVisible();
+  await expect(fresh).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Sign with a wallet instead" })
+    .click();
+  await expect(fresh).toBeVisible();
+});
+
+test("a failed retry keeps the hash of an earlier burn with a lost answer", async ({
+  page,
+}) => {
+  const ledger = new Ledger();
+  await openUsdcPayslip(page, ledger);
+  ledger.failClaim = true;
+  ledger.lost = true;
+  const alert = page.locator("main [role=alert]");
+  await sign(page, "Claim");
+  await expect(alert).toContainText("Refresh notes before trying again");
+  const [first] = [...ledger.transactions.keys()].slice(-1);
+  ledger.lost = false;
+  await page.getByRole("button", { name: "Refresh notes" }).click();
+  await expect(alert).toHaveCount(0);
+  await sign(page, "Claim");
+  await expect(alert).toContainText("failed");
+  expect(ledger.signers).toHaveLength(2);
+  expect(
+    await page.evaluate(() =>
+      Object.entries(localStorage)
+        .filter(([key]) => key.startsWith("burn:"))
+        .map(([, hash]) => hash),
+    ),
+  ).toEqual([first]);
+});
