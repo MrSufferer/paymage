@@ -1,5 +1,5 @@
 import { confirmTransaction, type ClaimCall } from "./chain";
-import { serialize } from "./payroll";
+import { serialize } from "./encoding";
 import { TransactionFailed } from "./stellar/transactions";
 
 const messages = {

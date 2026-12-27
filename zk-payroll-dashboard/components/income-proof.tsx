@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { FileCheck } from "lucide-react";
 import { CopyButton, date, message } from "./shell";
 import { contract } from "@/lib/config";
+import { toHex } from "@/lib/encoding";
 import { audienceLimit, encodeProof, incomeHash } from "@/lib/income";
 import {
   display,
@@ -58,9 +59,7 @@ export function IncomeProof({
         run: slip.run,
         audience: name,
         expiry: BigInt(end),
-        nonce: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
-          b.toString(16).padStart(2, "0"),
-        ).join(""),
+        nonce: toHex(crypto.getRandomValues(new Uint8Array(16))),
       };
       const payoutHash = await incomeHash(header);
       const zk = await hashes();

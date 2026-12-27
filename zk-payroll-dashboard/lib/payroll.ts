@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fromFragment, toFragment } from "./encoding";
 
 export type Token = "XLM" | "USDC";
 export const unit = 10_000_000n;
@@ -115,6 +116,8 @@ export const field = decimal.pipe(z.bigint().lt(modulus));
 export const noteAmount = decimal.pipe(z.bigint().positive().lt(limit));
 export const secretValue = field.pipe(z.bigint().positive());
 export const runId = decimal.pipe(z.bigint().lt(1n << 64n));
+// A Groth16 proof as Soroban takes it: A, B and C, uncompressed.
+export const proofHex = z.string().regex(/^[a-f0-9]{512}$/);
 const slipSchema = z.strictObject({
   contract: z.string(),
   run: runId,
@@ -133,24 +136,12 @@ const slipSchema = z.strictObject({
 });
 export type Slip = z.infer<typeof slipSchema>;
 export type Draft = Omit<Slip, "run" | "contract">;
-export const serialize = (value: unknown) =>
-  JSON.stringify(value, (_, v) => (typeof v === "bigint" ? String(v) : v));
 
-export function fragment(slip: Slip) {
-  return (
-    "#" +
-    btoa(serialize(slip))
-      .replaceAll("/", "_")
-      .replaceAll("+", "-")
-      .replace(/=+$/, "")
-  );
-}
+export const fragment = (slip: Slip) => toFragment(slip);
 
 export function parseSlip(hash: string, contract: string): Slip {
   try {
-    if (hash.length > 16000 || !/^#[\w-]+$/.test(hash)) throw Error();
-    const text = atob(hash.slice(1).replaceAll("_", "/").replaceAll("-", "+"));
-    const slip = slipSchema.parse(JSON.parse(text));
+    const slip = slipSchema.parse(fromFragment(hash, 16_000));
     if (
       !contract ||
       slip.contract !== contract ||

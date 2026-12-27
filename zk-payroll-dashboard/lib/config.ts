@@ -1,3 +1,4 @@
+export const rpcUrl = "https://soroban-testnet.stellar.org";
 // Stellar testnet deployment and the run linked from the home page.
 export const contract =
   "CAXIDK7KL2E3U3K4XTZPKX5EIST7BJ64QHOKG77OYTBDPH3UGQXAK6YZ";
